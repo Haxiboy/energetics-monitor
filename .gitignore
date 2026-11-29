@@ -1,0 +1,16 @@
+﻿venv/
+.venv/
+__pycache__/
+*.py[cod]
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.sqlite*
+data/*.log
+data/backups/
+*.pdf
+.env
+.env.*
+.vscode/
+.idea/
+Thumbs.db

@@ -1,0 +1,1751 @@
+﻿<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Energy Analyzer</title>
+    <style>
+        :root {
+            --bg: #11161d;
+            --card: #1c232d;
+            --border: #2d3748;
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --accent: #0ea5e9;
+            --accent-hover: #0284c7;
+            --danger: #ef4444;
+            --success: #10b981;
+            --warning: #f59e0b;
+        }
+        * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+        body { background: var(--bg); color: var(--text); margin: 0; padding: 0; }
+        
+        nav {
+            background: var(--card);
+            border-bottom: 1px solid var(--border);
+            padding: 0 24px;
+            display: flex;
+            align-items: center;
+            height: 56px;
+            gap: 24px;
+        }
+        nav .brand { font-weight: 700; font-size: 1.1rem; color: var(--accent); }
+        nav button {
+            background: none; border: none; color: var(--muted);
+            font-size: 0.95rem; cursor: pointer; padding: 16px 8px;
+            border-bottom: 2px solid transparent;
+        }
+        nav button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+
+        /* 1. SZINT: Fő kategória fülek a Settings alatt */
+        .main-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 14px;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 12px;
+        }
+        .main-tab-btn {
+            background: var(--card);
+            border: 1px solid var(--border);
+            color: var(--muted);
+            padding: 10px 16px;
+            border-radius: 7px;
+            cursor: pointer;
+            font-weight: 700;
+            font-size: 0.92rem;
+        }
+        .main-tab-btn.active {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #ffffff;
+        }
+
+        /* 2. SZINT: Alfül sáv */
+        .sub-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 20px;
+            background: var(--ha-bg-subpanel, #151b23);
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+        }
+        .sub-tab-btn {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--muted);
+            padding: 7px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 0.88rem;
+        }
+        .sub-tab-btn:hover {
+            color: var(--text);
+            background: var(--ha-primary-tint, rgba(255,255,255,0.04));
+        }
+        .sub-tab-btn.active {
+            background: var(--ha-primary-tint, rgba(14, 165, 233, 0.16));
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        .container { max-width: 1260px; margin: 24px auto; padding: 0 16px; }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        h2 { margin-top: 0; font-size: 1.15rem; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+        h3 { margin: 0; font-size: 1.05rem; color: var(--accent); }
+        h4 { margin: 12px 0 8px 0; font-size: 0.85rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+
+        .grid-3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 16px; }
+        .grid-3-eq { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+        .form-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+        .field { display: flex; flex-direction: column; gap: 5px; min-width: 110px; flex: 1; }
+        label { font-size: 0.8rem; color: var(--muted); }
+        input, select {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 8px 10px;
+            border-radius: 6px;
+            font-size: 0.9rem;
+        }
+        input:focus, select:focus { outline: none; border-color: var(--accent); }
+
+        .btn {
+            background: var(--accent); color: white; border: none;
+            padding: 9px 14px; border-radius: 6px; cursor: pointer;
+            font-weight: 600; font-size: 0.88rem;
+        }
+        .btn:hover { background: var(--accent-hover); }
+        .btn-secondary { background: var(--ha-bg-subpanel, #334155); color: var(--text); }
+        .btn-secondary:hover { background: var(--ha-primary-tint, #475569); }
+        .btn-warning { background: #b45309; color: white; }
+        .btn-warning:hover { background: #92400e; }
+        .btn-danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); padding: 4px 9px; font-size: 0.8rem; }
+        .btn-danger:hover { background: var(--danger); color: white; }
+        .btn-danger-solid { background: var(--danger); color: white; }
+        .btn-danger-solid:hover { background: #dc2626; }
+
+        .room-box {
+            background: var(--ha-bg-subpanel, #151b23);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 18px;
+            margin-top: 18px;
+        }
+        .room-header {
+            display: flex; justify-content: space-between; align-items: center;
+            padding-bottom: 10px; border-bottom: 1px solid var(--border);
+        }
+        .room-stats { font-size: 0.85rem; color: var(--muted); margin-top: 4px; }
+        .room-grid-3 {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 10px;
+        }
+        @media (max-width: 1024px) { .room-grid-3 { grid-template-columns: 1fr; } }
+
+        .item-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+        .list-item {
+            display: flex; justify-content: space-between; align-items: center;
+            background: var(--card); padding: 9px 12px; border-radius: 6px;
+            border: 1px solid var(--border); font-size: 0.86rem;
+        }
+        .badge {
+            display: inline-block; padding: 2px 7px; border-radius: 4px;
+            font-size: 0.74rem; font-weight: 600; margin-right: 6px;
+            background: rgba(14, 165, 233, 0.15); color: var(--accent);
+        }
+        .badge-win { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
+        .badge-gen { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; }
+        .badge-central { background: rgba(16, 185, 129, 0.15); color: var(--success); }
+        .badge-hvac { background: rgba(236, 72, 153, 0.18); color: #f472b6; }
+
+        .circuit-box {
+            background: var(--ha-bg-subpanel, #151b23);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            margin-top: 12px;
+            width: 100%;
+        }
+        .circuit-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 10px;
+            margin-top: 8px;
+        }
+        .circuit-row {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            background: var(--card);
+            padding: 6px 8px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+        }
+
+        .info-pill {
+            background: rgba(16, 185, 129, 0.12);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            color: var(--success);
+            padding: 10px 14px;
+            border-radius: 6px;
+            font-size: 0.88rem;
+            margin-top: 14px;
+        }
+
+        .console-box {
+            background: #0a0e14;
+            border: 1px solid #26303d;
+            border-radius: 8px;
+            padding: 14px;
+            font-family: 'Cascadia Code', 'Consolas', monospace;
+            font-size: 0.85rem;
+            line-height: 1.5;
+            height: 420px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-word;
+            color: #cbd5e1;
+        }
+        .log-err { color: #f87171; font-weight: 600; }
+        .log-warn { color: #fbbf24; }
+        .log-cmd { color: #38bdf8; font-weight: 600; }
+
+        table.db-table {
+            width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.9rem;
+        }
+        table.db-table th, table.db-table td {
+            text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border);
+        }
+        table.db-table th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; }
+
+        #toast {
+            position: fixed; bottom: 20px; right: 20px; background: var(--success);
+            color: #fff; padding: 10px 18px; border-radius: 6px; display: none;
+            font-weight: 600; box-shadow: 0 4px 12px rgba(0,0,0,0.4); z-index: 999;
+        }
+    </style>
+    <link rel="stylesheet" href="/static/css/ha_theme.css?v=2">
+</head>
+<body>
+
+<nav>
+    <div class="brand">⚡ Energy Analyzer</div>
+    <button id="top-btn-dashboard" onclick="switchTopNav('dashboard')">Dashboard</button>
+    <button id="top-btn-entities" onclick="switchTopNav('entities')">HA Entitások</button>
+    <button id="top-btn-settings" class="active" onclick="switchTopNav('settings')">Beállítások</button>
+    <button id="top-btn-system" onclick="switchTopNav('system')">Rendszerbeállítások</button>
+
+    <script>
+    document.addEventListener("DOMContentLoaded", () => {
+        switchTopNav("dashboard");
+    });
+    </script>
+
+</nav>
+
+<!-- ==================== FŐNÉZET 1: SETTINGS ==================== -->
+ <div id="view-dashboard" class="container" style="display:none;"></div>
+ <div id="view-entities" class="container" style="display:none;"></div>
+<div id="view-settings" class="container">
+
+    <!-- 1. SZINT: 4 FŐ KATEGÓRIA -->
+    <div class="main-tabs">
+        <button id="main-tab-building" class="main-tab-btn active" onclick="switchMainCategory('building')">🏠 Épület & Helyiségek</button>
+        <button id="main-tab-retention" class="main-tab-btn" onclick="switchMainCategory('retention')">🧱 Hővisszatartás (Szigetelés & Nyílászárók)</button>
+        <button id="main-tab-mep" class="main-tab-btn" onclick="switchMainCategory('mep')">🔥 Épületgépészet (HVAC)</button>
+        <button id="main-tab-solar" class="main-tab-btn" onclick="switchMainCategory('solar')">☀️ Napenergia & Akkumulátor</button>
+    </div>
+
+    <!-- KATEGÓRIA 1: ÉPÜLET & HELYISÉGEK -->
+    <div id="cat-building">
+        <div class="card">
+            <h2>🏠 Épület alapadatai</h2>
+            <div class="grid-3">
+                <div class="field">
+                    <label>Ingatlan címe</label>
+                    <input type="text" id="b-address" placeholder="pl. 1234 Minta utca 1.">
+                </div>
+                <div class="field">
+                    <label>Teljes fűtött alapterület (m²)</label>
+                    <input type="number" step="0.1" id="b-area" placeholder="120">
+                </div>
+                <div class="field">
+                    <label>Belmagasság (m)</label>
+                    <input type="number" step="0.05" id="b-height" placeholder="3.4">
+                </div>
+            </div>
+            <div style="margin-top: 16px; display: flex; justify-content: flex-end;">
+                <button class="btn" onclick="saveBuilding()">Épület alapadatok mentése</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>🚪 Helyiségek definiálása (Nyílászárók, Hőleadók és Helyi Hőtermelők hozzárendelése)</h2>
+            <div class="form-row" style="padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+                <div class="field" style="max-width: 280px;">
+                    <label>Új helyiség neve</label>
+                    <input type="text" id="new-room-name" placeholder="pl. Nappali / Hálószoba">
+                </div>
+                <div class="field" style="max-width: 150px;">
+                    <label>Alapterület (m²)</label>
+                    <input type="number" step="0.1" id="new-room-area" placeholder="25">
+                </div>
+                <button class="btn" onclick="addRoom()">+ Helyiség hozzáadása</button>
+            </div>
+            <div id="rooms-container"></div>
+        </div>
+    </div>
+
+    <!-- KATEGÓRIA 2: HŐVISSZATARTÁS (SZIGETELÉS & NYÍLÁSZÁRÓK) -->
+    <div id="cat-retention" style="display:none;">
+        <div class="sub-tabs">
+            <button id="sub-btn-insulation" class="sub-tab-btn active" onclick="switchRetentionSub('insulation')">🧱 Falazat, Födém & Aljzat szigetelés</button>
+            <button id="sub-btn-windows" class="sub-tab-btn" onclick="switchRetentionSub('windows')">🪟 Nyílászárók (Ablakok & Ajtók)</button>
+        </div>
+
+        <!-- HŐVISSZATARTÁS ALFÜL 2.1: SZIGETELÉS -->
+        <div id="subtab-insulation">
+            <div class="card">
+                <h2>🧱 Falazat és Homlokzati szigetelés</h2>
+                <div class="grid-4">
+                    <div class="field">
+                        <label>Fő falazat típusa</label>
+                        <select id="env-wall-mat" onchange="updateUPreview()">
+                            <option value="brick_old">Kisméretű / B30 tégla</option>
+                            <option value="brick_modern">Porotherm / Üreges tégla</option>
+                            <option value="ytong">Ytong / Gázszilikát</option>
+                            <option value="adobe">Vályog / Vegyes falazat</option>
+                            <option value="concrete">Vasbeton / Panel</option>
+                            <option value="lightweight">Könnyűszerkezetes</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>Falvastagság (cm)</label>
+                        <input type="number" step="1" id="env-wall-cm" value="30" oninput="updateUPreview()">
+                    </div>
+                    <div class="field">
+                        <label>Homlokzati szigetelés anyaga</label>
+                        <select id="env-facade-type" onchange="updateUPreview()">
+                            <option value="none">Nincs szigetelés</option>
+                            <option value="eps">EPS (Fehér polisztirol)</option>
+                            <option value="graphite_eps">Grafitos EPS</option>
+                            <option value="rockwool">Kőzetgyapot</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>Homlokzati szigetelés (cm)</label>
+                        <input type="number" step="1" id="env-facade-cm" value="0" oninput="updateUPreview()">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>🏗️ Födém, Tető, Lábazat és Padló szigetelés</h2>
+                <div class="grid-3-eq" style="margin-bottom: 16px;">
+                    <div class="field">
+                        <label>Födém szerkezete</label>
+                        <select id="env-slab-type" onchange="updateUPreview()">
+                            <option value="concrete">Vasbeton / Monolit födém</option>
+                            <option value="beam_brick">Betongerendás + béléstest</option>
+                            <option value="wood">Fafödém (borított / stukatúros)</option>
+                            <option value="lightweight">Könnyűszerkezetes / Gipszkarton</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>Födémszigetelés típusa</label>
+                        <select id="env-slab-ins-type" onchange="updateUPreview()">
+                            <option value="none">Nincs szigetelés</option>
+                            <option value="glasswool">Üveggyapot tekercs</option>
+                            <option value="rockwool">Kőzetgyapot táblás</option>
+                            <option value="cellulose">Fújt cellulóz / Farost</option>
+                            <option value="pur">Szórt PUR hab</option>
+                            <option value="eps">Lépésálló EPS / XPS</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>Födémszigetelés vastagsága (cm)</label>
+                        <input type="number" step="1" id="env-slab-cm" value="0" oninput="updateUPreview()">
+                    </div>
+                </div>
+                <div class="grid-2">
+                    <div class="field">
+                        <label>Lábazati XPS szigetelés vastagsága (cm)</label>
+                        <input type="number" step="1" id="env-plinth-cm" value="0">
+                    </div>
+                    <div class="field">
+                        <label>Padló alatti hőszigetelés vastagsága (cm)</label>
+                        <input type="number" step="1" id="env-floor-cm" value="0">
+                    </div>
+                </div>
+
+                <div class="info-pill" id="u-preview">Becsült U-értékek betöltése...</div>
+
+                <div style="margin-top: 16px; display: flex; justify-content: flex-end;">
+                    <button class="btn" onclick="saveEnvelope()">Szigetelési adatok mentése</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- HŐVISSZATARTÁS ALFÜL 2.2: NYÍLÁSZÁRÓK -->
+        <div id="subtab-windows" style="display:none;">
+            <div class="card">
+                <h2>🪟 Nyílászáró típusok definiálása (Ablak 1, Ablak 2, Teraszajtó...)</h2>
+                <p style="color:var(--muted); font-size:0.86rem; margin-top:-4px;">
+                    Itt rögzítheted a házban található nyílászáró típusokat. Ezeket utána a <strong>🏠 Épület & Helyiségek</strong> fülön tudod darabszám szerint hozzárendelni az egyes helyiségekhez.
+                </p>
+                <div class="form-row" style="padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+                    <div class="field" style="min-width: 170px;">
+                        <label>Egyedi elnevezés</label>
+                        <input type="text" id="wt-name" placeholder="pl. Ablak 1 / Teraszajtó">
+                    </div>
+                    <div class="field" style="max-width: 145px;">
+                        <label>Kategória</label>
+                        <select id="wt-type">
+                            <option value="window">Ablak</option>
+                            <option value="door">Ajtó / Teraszajtó</option>
+                        </select>
+                    </div>
+                    <div class="field" style="max-width: 150px;">
+                        <label>Keret anyaga</label>
+                        <select id="wt-mat">
+                            <option value="pvc">Műanyag (PVC)</option>
+                            <option value="wood_modern">Korszerű fa</option>
+                            <option value="wood_old">Régi fa (gerébtokos)</option>
+                            <option value="alu">Alumínium / Fa-alu</option>
+                        </select>
+                    </div>
+                    <div class="field" style="max-width: 135px;">
+                        <label>Üvegezés</label>
+                        <select id="wt-layers">
+                            <option value="1">1 rétegű</option>
+                            <option value="2" selected>2 rétegű</option>
+                            <option value="3">3 rétegű</option>
+                        </select>
+                    </div>
+                    <div class="field" style="max-width: 155px;">
+                        <label>Gáz / Bevonat</label>
+                        <select id="wt-gas">
+                            <option value="air">Levegő (régi)</option>
+                            <option value="argon_lowe" selected>Argon + Low-E</option>
+                            <option value="krypton_lowe">Kripton + 2×Low-E</option>
+                        </select>
+                    </div>
+                    <div class="field" style="max-width: 85px;">
+                        <label>Szél. (cm)</label>
+                        <input type="number" id="wt-w" placeholder="150" oninput="calcWtArea()">
+                    </div>
+                    <div class="field" style="max-width: 85px;">
+                        <label>Mag. (cm)</label>
+                        <input type="number" id="wt-h" placeholder="150" oninput="calcWtArea()">
+                    </div>
+                    <div class="field" style="max-width: 95px;">
+                        <label>Felület (m²)</label>
+                        <input type="number" step="0.01" id="wt-area" placeholder="2.25">
+                    </div>
+                    <button class="btn" onclick="addWindowType()">+ Típus felvétele</button>
+                </div>
+
+                <div id="window-types-list" class="item-list" style="margin-top: 14px;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- KATEGÓRIA 3: ÉPÜLETGÉPÉSZET (HVAC) -->
+    <div id="cat-mep" style="display:none;">
+        <div class="sub-tabs">
+            <button id="sub-btn-emitters" class="sub-tab-btn active" onclick="switchMepSub('emitters')">🌡️ Hőleadók (Radiátor, Fancoil...)</button>
+            <button id="sub-btn-generators" class="sub-tab-btn" onclick="switchMepSub('generators')">🔥 Hőtermelők (Klíma, Kazán, Hőszivattyú...)</button>
+            <button id="sub-btn-hvac" class="sub-tab-btn" onclick="switchMepSub('hvac')">⚙️ Egyéb HVAC komponensek (Puffer, Osztó-gyűjtő, Szivattyúk...)</button>
+        </div>
+
+        <!-- GÉPÉSZET ALFÜL 3.1: HŐLEADÓK -->
+        <div id="subtab-emitters">
+            <div class="card">
+                <h2>🌡️ Hőleadók definiálása (Radiátor, Fancoil, Padló- és Falfűtés)</h2>
+                <div class="form-row" style="padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+                    <div class="field" style="max-width: 210px;">
+                        <label>Kategória</label>
+                        <select id="em-cat" onchange="onEmitterCatChange()">
+                            <option value="radiator">Radiátor</option>
+                            <option value="fancoil">Fancoil</option>
+                            <option value="underfloor">Padlófűtés kör</option>
+                            <option value="wall_heating">Falfűtés / Mennyezetfűtés</option>
+                        </select>
+                    </div>
+                    <div class="field" style="min-width: 180px;">
+                        <label>Egyedi elnevezés</label>
+                        <input type="text" id="em-name" placeholder="pl. Radiátor 22K / Fancoil 1">
+                    </div>
+                    <div class="field" style="max-width: 160px;">
+                        <label>Méret / Felület</label>
+                        <input type="text" id="em-size" placeholder="pl. 600×1200 mm">
+                    </div>
+                    <div class="field" style="max-width: 170px;">
+                        <label>Típus / Kivitel</label>
+                        <input type="text" id="em-subtype" placeholder="pl. 22K / Parapet / Oldalfali">
+                    </div>
+                    <div class="field" id="em-mat-wrap" style="max-width: 155px;">
+                        <label>Anyag</label>
+                        <select id="em-mat">
+                            <option value="steel">Acéllemez</option>
+                            <option value="aluminum">Alumínium</option>
+                            <option value="cast_iron">Öntöttvas</option>
+                            <option value="copper_alu">Réz-Alumínium hőcserélő</option>
+                            <option value="pex">PEX / Többrétegű cső</option>
+                        </select>
+                    </div>
+                    <div class="field" style="max-width: 130px;">
+                        <label>Teljesítmény (kW)</label>
+                        <input type="number" step="0.05" id="em-kw" placeholder="2.4">
+                    </div>
+                    <button class="btn" onclick="addHeatEmitter()">+ Hőleadó felvétele</button>
+                </div>
+                <div id="heat-emitters-list" class="item-list" style="margin-top: 14px;"></div>
+            </div>
+        </div>
+
+        <!-- GÉPÉSZET ALFÜL 3.2: HŐTERMELŐK -->
+        <div id="subtab-generators" style="display:none;">
+            <div class="card">
+                <h2>🔥 Hőtermelők definiálása (Klíma, Hőszivattyú, Kazán, Elektromos fűtések)</h2>
+                <div class="form-row" style="padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+                    <div class="field" style="max-width: 220px;">
+                        <label>Hőtermelő típusa</label>
+                        <select id="gen-cat" onchange="onGeneratorCatChange()">
+                            <option value="ac">Klíma (Levegő-levegő hőszivattyú)</option>
+                            <option value="heat_pump">Hőszivattyú (Levegő-víz / Víz-víz)</option>
+                            <option value="wood_boiler">Vegyes / Fatüzelésű kazán</option>
+                            <option value="gas_boiler">Gázkazán</option>
+                            <option value="electric_boiler">Elektromos kazán / Fűtőpatron</option>
+                            <option value="electric_convector">Elektromos konvektor / Fűtőpanel</option>
+                            <option value="infrared_panel">Infrapanel</option>
+                            <option value="electric_fan">Elektromos befújós (Hősugárzó)</option>
+                            <option value="fireplace">Kandalló / Cserépkályha</option>
+                        </select>
+                    </div>
+                    <div class="field" style="min-width: 180px;">
+                        <label>Egyedi elnevezés</label>
+                        <input type="text" id="gen-name" placeholder="pl. Gree Amber 3.5 / Vegyes kazán">
+                    </div>
+                    <div class="field" style="max-width: 175px;">
+                        <label>Elhelyezés / Hatáskör</label>
+                        <select id="gen-scope">
+                            <option value="room">Helyiséghez kötött</option>
+                            <option value="central">Központi (Kazánház / Hőközpont)</option>
+                        </select>
+                    </div>
+                    <div class="field" id="gen-subtype-wrap" style="max-width: 165px;">
+                        <label id="gen-subtype-label">Kivitel / Tüzelőanyag</label>
+                        <input type="text" id="gen-subtype" placeholder="pl. Inverteres / Kondenzációs">
+                    </div>
+                    <div class="field" id="gen-size-wrap" style="display:none; max-width: 140px;">
+                        <label>Méret</label>
+                        <input type="text" id="gen-size" placeholder="pl. 60×100 cm">
+                    </div>
+                    <div class="field" style="max-width: 125px;">
+                        <label>Teljesítmény (kW)</label>
+                        <input type="number" step="0.1" id="gen-kw" placeholder="3.5">
+                    </div>
+                    <div class="field" id="gen-scop-wrap" style="max-width: 110px;">
+                        <label>SCOP szám</label>
+                        <input type="number" step="0.1" id="gen-scop" placeholder="4.6">
+                    </div>
+                    <div class="field" id="gen-eff-wrap" style="display:none; max-width: 120px;">
+                        <label>Hatásfok (%)</label>
+                        <input type="number" step="1" id="gen-eff" placeholder="85">
+                    </div>
+                    <button class="btn" onclick="addHeatGenerator()">+ Hőtermelő felvétele</button>
+                </div>
+                <div id="heat-generators-list" class="item-list" style="margin-top: 14px;"></div>
+            </div>
+        </div>
+
+        <!-- GÉPÉSZET ALFÜL 3.3: EGYÉB HVAC KOMPONENSEK -->
+        <div id="subtab-hvac" style="display:none;">
+            <div class="card">
+                <h2>⚙️ Egyéb HVAC és Hidraulikai komponensek</h2>
+                <p style="color:var(--muted); font-size:0.86rem; margin-top:-4px;">
+                    Rögzítsd a gépészeti rendszer elemeit (puffertartály, osztó-gyűjtő körök térfogatárama, hőcserélő átadóképessége, szivattyúk teljesítménye). A C++ motor ezekből számolja a tárolt hőenergiát (kWh) és a körök teljesítményét (kW).
+                </p>
+
+                <div class="form-row" style="padding-bottom: 16px; border-bottom: 1px solid var(--border);">
+                    <div class="field" style="max-width: 220px;">
+                        <label>Komponens típusa</label>
+                        <select id="hvac-cat" onchange="onHvacCatChange()">
+                            <option value="buffer_tank">Puffertartály / HMV tároló</option>
+                            <option value="manifold">Osztó-gyűjtő (Körök & Áramlás)</option>
+                            <option value="heat_exchanger">Hőcserélő (Belső / Lemezes)</option>
+                            <option value="pump">Keringető szivattyú</option>
+                            <option value="expansion_vessel">Tágulási tartály</option>
+                            <option value="hydraulic_separator">Hidraulikus váltó / Egyéb</option>
+                        </select>
+                    </div>
+                    <div class="field" style="min-width: 190px;">
+                        <label>Egyedi elnevezés</label>
+                        <input type="text" id="hvac-name" placeholder="pl. Puffertartály 900L / Fűtési osztó">
+                    </div>
+
+                    <div class="field" id="hvac-vol-wrap" style="max-width: 130px;">
+                        <label>Térfogat (liter)</label>
+                        <input type="number" step="1" id="hvac-vol" placeholder="900">
+                    </div>
+
+                    <div class="field" id="hvac-circuits-wrap" style="display:none; max-width: 120px;">
+                        <label>Körök száma (db)</label>
+                        <input type="number" min="1" max="24" id="hvac-circuits-cnt" value="4" oninput="renderManifoldCircuits()">
+                    </div>
+
+                    <div class="field" id="hvac-kw-wrap" style="display:none; max-width: 155px;">
+                        <label>Átadóképesség (kW)</label>
+                        <input type="number" step="0.5" id="hvac-kw" placeholder="25">
+                    </div>
+
+                    <div class="field" id="hvac-w-wrap" style="display:none; max-width: 145px;">
+                        <label>Teljesítmény (W)</label>
+                        <input type="number" step="1" id="hvac-w" placeholder="45">
+                    </div>
+
+                    <div class="field" id="hvac-attached-wrap" style="max-width: 210px;">
+                        <label>Kapcsolódó eszköz / kör</label>
+                        <input type="text" id="hvac-attached" placeholder="pl. Kazánház / Belső csőkígyó">
+                    </div>
+
+                    <div class="field" style="min-width: 180px;">
+                        <label>Műszaki adatok / Megjegyzés</label>
+                        <input type="text" id="hvac-specs" placeholder="pl. 10cm szigetelés, 34°C indítás">
+                    </div>
+
+                    <button class="btn" onclick="addHvacComponent()">+ Komponens felvétele</button>
+
+                    <div id="manifold-circuits-editor" class="circuit-box" style="display:none;">
+                        <div style="font-size:0.85rem; color:var(--accent); font-weight:600;">
+                            💧 Osztó-gyűjtő körök és átlagos térfogatáramok (L/perc):
+                        </div>
+                        <div id="manifold-circuits-grid" class="circuit-grid"></div>
+                    </div>
+                </div>
+
+                <div id="hvac-components-list" class="item-list" style="margin-top: 14px;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- KATEGÓRIA 4: NAPENERGIA & AKKUMULÁTOR -->
+    <div id="cat-solar" style="display:none;">
+        <div class="card">
+            <h2>☀️ Napelem mező (PV)</h2>
+            <div class="grid-3-eq">
+                <div class="field">
+                    <label>Napelem összteljesítmény (kWp)</label>
+                    <input type="number" step="0.05" id="sol-kwp" placeholder="pl. 8.5">
+                </div>
+                <div class="field">
+                    <label>Tető dőlésszöge (°)</label>
+                    <input type="number" step="1" id="sol-tilt" placeholder="pl. 38">
+                </div>
+                <div class="field">
+                    <label>Sztringek száma (db)</label>
+                    <input type="number" step="1" id="sol-strings" placeholder="pl. 2">
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>🔌 Inverter adatai</h2>
+            <div class="grid-3-eq">
+                <div class="field">
+                    <label>Inverter névleges teljesítmény (kW)</label>
+                    <input type="number" step="0.5" id="sol-inv-kw" placeholder="pl. 10">
+                </div>
+                <div class="field">
+                    <label>Fázisok száma</label>
+                    <select id="sol-inv-phases">
+                        <option value="1">1 fázisú</option>
+                        <option value="3">3 fázisú</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label>Inverter típusa / üzemmódja</label>
+                    <select id="sol-inv-type">
+                        <option value="hybrid">Hibrid (Akkumulátor + Visszatáplálás / Sziget)</option>
+                        <option value="ongrid">On-Grid (Hálózatra visszatápláló)</option>
+                        <option value="offgrid">Off-Grid (Szigetüzemű)</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>🔋 Akkumulátor bank (Energiatároló)</h2>
+            <div class="grid-4">
+                <div class="field">
+                    <label>Névleges összkapacitás (kWh)</label>
+                    <input type="number" step="0.1" id="sol-bat-kwh" placeholder="pl. 20">
+                </div>
+                <div class="field">
+                    <label>Feszültség rendszer</label>
+                    <select id="sol-bat-volt">
+                        <option value="48v">48V Kisfeszültségű (LV)</option>
+                        <option value="hv">Magasfeszültségű (HV)</option>
+                        <option value="none">Nincs akkumulátor</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label>Minimális kisütési korlát / Min SoC (%)</label>
+                    <input type="number" step="1" id="sol-bat-soc" placeholder="15">
+                </div>
+                <div class="field">
+                    <label>Akkumulátor állapota / SoH (%)</label>
+                    <input type="number" step="0.5" id="sol-bat-soh" placeholder="100">
+                </div>
+            </div>
+
+            <div style="margin-top: 16px; display: flex; justify-content: flex-end;">
+                <button class="btn" onclick="saveSolar()">Napenergia és akkumulátor mentése</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ==================== FŐNÉZET 2: SYSTEM SETTINGS ==================== -->
+<div id="view-system" class="container" style="display:none;">
+    <div class="sub-tabs">
+        <button id="sys-tab-btn-db" class="sub-tab-btn active" onclick="switchSysSubTab('db')">🗄️ Adatbázis műveletek</button>
+        <button id="sys-tab-btn-term" class="sub-tab-btn" onclick="switchSysSubTab('term')">💻 Terminál</button>
+        <button id="sys-tab-btn-logs" class="sub-tab-btn" onclick="switchSysSubTab('logs')">🚨 Hibanapló (Log)</button>
+    </div>
+
+    <div id="systab-db">
+        <div class="card">
+            <h2>🗄️ SQLite Adatbázis & Séma Karbantartás</h2>
+            <div id="db-meta-info" style="color:var(--muted); font-size:0.9rem; margin-bottom:16px;">Adatbázis adatok betöltése...</div>
+
+            <div class="form-row" style="margin-bottom: 20px;">
+                <button class="btn" onclick="runDbSync()">🔄 Séma szinkronizálása (schema.json)</button>
+                <button class="btn btn-secondary" onclick="runDbBackup()">💾 Biztonsági mentés (Backup)</button>
+                <button class="btn btn-secondary" onclick="runDbVacuum()">🧹 Tömörítés (VACUUM)</button>
+                <button class="btn btn-danger-solid" onclick="runDbReset()">⚠️ Adatbázis alaphelyzetbe állítása</button>
+            </div>
+
+            <div class="grid-2">
+                <div>
+                    <h4>Táblák és rekordszámok</h4>
+                    <table class="db-table">
+                        <thead>
+                            <tr><th>Tábla neve</th><th>Sorok száma</th></tr>
+                        </thead>
+                        <tbody id="db-tables-body"></tbody>
+                    </table>
+                </div>
+                <div>
+                    <h4>Elérhető biztonsági mentések (data/backups)</h4>
+                    <div id="db-backups-list" class="item-list" style="margin-top:10px;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="systab-term" style="display:none;">
+        <div class="card">
+            <h2>💻 Rendszer Terminál (Projekt gyökérkönyvtár)</h2>
+            <div id="terminal-output" class="console-box">Energy Analyzer Shell kész. Írj be egy parancsot alul...&#10;</div>
+            <div class="form-row" style="margin-top: 12px;">
+                <div class="field">
+                    <input type="text" id="terminal-input" placeholder="Parancs beírása (Enter a futtatáshoz)..." onkeydown="if(event.key==='Enter') execTerminal()">
+                </div>
+                <button class="btn" onclick="execTerminal()">Futtatás</button>
+                <button class="btn btn-secondary" onclick="document.getElementById('terminal-output').innerHTML=''">Képernyő törlése</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="systab-logs" style="display:none;">
+        <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:10px; margin-bottom:14px;">
+                <h2 style="border:none; margin:0; padding:0;">🚨 Hibaorientált Rendszernapló (<code>data/system.log</code>)</h2>
+                <span id="log-size-badge" class="badge">0 KB</span>
+            </div>
+
+            <div class="form-row" style="margin-bottom: 12px;">
+                <div class="field" style="max-width: 220px;">
+                    <label>Szűrés szint / forrás szerint</label>
+                    <select id="log-filter" onchange="renderFilteredLogs()">
+                        <option value="ALL">Összes bejegyzés (ERROR + WARNING)</option>
+                        <option value="ERROR_ONLY">Csak ERROR / CRITICAL hibák</option>
+                        <option value="PYTHON">Csak [PYTHON] WebUI</option>
+                        <option value="ENGINE">Csak [ENGINE] C++ Motor</option>
+                    </select>
+                </div>
+                <button class="btn" onclick="loadSystemLogs()">🔄 Frissítés</button>
+                <button class="btn btn-warning" onclick="triggerTestError()">🧪 Teszt hiba naplózása</button>
+                <button class="btn btn-danger" onclick="clearSystemLogs()">🗑️ Napló ürítése</button>
+            </div>
+
+            <div id="log-viewer" class="console-box">Napló betöltése...</div>
+        </div>
+    </div>
+</div>
+
+<div id="toast">Mentve!</div>
+
+<script>
+    const MATERIAL_LABELS = {
+        'steel': 'Acéllemez', 'aluminum': 'Alumínium', 'cast_iron': 'Öntöttvas',
+        'copper_alu': 'Réz-Alumínium', 'pex': 'PEX cső'
+    };
+    const EMITTER_CAT_LABELS = {
+        'radiator': 'Radiátor',
+        'fancoil': 'Fancoil',
+        'underfloor': 'Padlófűtés',
+        'wall_heating': 'Fal/Mennyezetfűtés'
+    };
+    const GENERATOR_CAT_LABELS = {
+        'ac': 'Klíma',
+        'heat_pump': 'Hőszivattyú',
+        'wood_boiler': 'Vegyes/Fatüzelésű kazán',
+        'gas_boiler': 'Gázkazán',
+        'electric_boiler': 'Elektromos kazán',
+        'electric_convector': 'Elektromos konvektor',
+        'infrared_panel': 'Infrapanel',
+        'electric_fan': 'Elektromos befújós',
+        'fireplace': 'Kandalló / Cserépkályha'
+    };
+    const HVAC_CAT_LABELS = {
+        'buffer_tank': 'Puffertartály / Tároló',
+        'manifold': 'Osztó-gyűjtő',
+        'heat_exchanger': 'Hőcserélő',
+        'pump': 'Keringető szivattyú',
+        'expansion_vessel': 'Tágulási tartály',
+        'hydraulic_separator': 'Hidraulikus váltó / Egyéb'
+    };
+    const OPENING_LABELS = { 'window': 'Ablak', 'door': 'Ajtó' };
+    const FRAME_LABELS = { 'pvc': 'Műanyag (PVC)', 'wood_modern': 'Korszerű fa', 'wood_old': 'Régi fa', 'alu': 'Alumínium' };
+
+    let windowTypesCache = [];
+    let heatEmittersCache = [];
+    let heatGeneratorsCache = [];
+    let rawLogCache = "";
+
+    async function switchTopNav(view) {
+        document.getElementById('view-dashboard').style.display = (view === 'dashboard') ? 'block' : 'none';
+        document.getElementById('view-entities').style.display = (view === 'entities') ? 'block' : 'none';
+        document.getElementById('view-settings').style.display = (view === 'settings') ? 'block' : 'none';
+        document.getElementById('view-system').style.display = (view === 'system') ? 'block' : 'none';
+
+        const dashBtn = document.getElementById('top-btn-dashboard');
+        if (dashBtn) dashBtn.classList.toggle('active', view === 'dashboard');
+        document.getElementById('top-btn-entities').classList.toggle('active', view === 'entities');
+        document.getElementById('top-btn-settings').classList.toggle('active', view === 'settings');
+        document.getElementById('top-btn-system').classList.toggle('active', view === 'system');
+
+        if (view === 'dashboard') {
+            const dashContainer = document.getElementById('view-dashboard');
+            if (!dashContainer.dataset.loaded) {
+                const resp = await fetch('/static/partials/dashboard/dashboard_shell.html');
+                dashContainer.innerHTML = await resp.text();
+                dashContainer.dataset.loaded = '1';
+            }
+            await window.DashboardShell.init();
+        } else if (window.DashboardShell) {
+            window.DashboardShell.stopPolling();
+        }
+
+        if (view === 'entities') {
+            const container = document.getElementById('view-entities');
+            if (!container.dataset.loaded) {
+                const resp = await fetch('/static/partials/entities.html');
+                container.innerHTML = await resp.text();
+                container.dataset.loaded = '1';
+            }
+            await window.HaEntitiesModule.init();
+        }
+        if (view === 'system') {
+            loadDbInfo();
+            loadSystemLogs();
+        }
+    }
+
+
+    // 1. SZINT: Fő kategória váltó (4 külön főfül)
+    function switchMainCategory(cat) {
+        ['building', 'retention', 'mep', 'solar'].forEach(c => {
+            document.getElementById(`cat-${c}`).style.display = (c === cat) ? 'block' : 'none';
+            document.getElementById(`main-tab-${c}`).classList.toggle('active', c === cat);
+        });
+        if (cat === 'mep' && window.HvacParamsModule) {
+            window.HvacParamsModule.init();
+        }
+    }
+
+
+    // 2. SZINT (Hővisszatartáson belül): Szigetelés / Nyílászárók
+    function switchRetentionSub(sub) {
+        ['insulation', 'windows'].forEach(s => {
+            document.getElementById(`subtab-${s}`).style.display = (s === sub) ? 'block' : 'none';
+            document.getElementById(`sub-btn-${s}`).classList.toggle('active', s === sub);
+        });
+    }
+
+    // 2. SZINT (Épületgépészeten belül): Hőleadók / Hőtermelők / Egyéb HVAC
+    function switchMepSub(sub) {
+        ['emitters', 'generators', 'hvac'].forEach(s => {
+            document.getElementById(`subtab-${s}`).style.display = (s === sub) ? 'block' : 'none';
+            document.getElementById(`sub-btn-${s}`).classList.toggle('active', s === sub);
+        });
+    }
+
+    function switchSysSubTab(tab) {
+        ['db', 'term', 'logs'].forEach(t => {
+            document.getElementById(`systab-${t}`).style.display = (t === tab) ? 'block' : 'none';
+            document.getElementById(`sys-tab-btn-${t}`).classList.toggle('active', t === tab);
+        });
+        if (tab === 'db') loadDbInfo();
+        if (tab === 'logs') loadSystemLogs();
+    }
+
+    function showToast(msg) {
+        const t = document.getElementById('toast');
+        t.textContent = msg;
+        t.style.display = 'block';
+        setTimeout(() => t.style.display = 'none', 2400);
+    }
+
+    // --- SYSTEM SETTINGS ---
+    async function loadDbInfo() {
+        const res = await fetch('/api/system/db-info');
+        const data = await res.json();
+        document.getElementById('db-meta-info').innerHTML =
+            `Fájl: <code>${data.db_path}</code> &nbsp;|&nbsp; Méret: <strong>${data.size_kb} KB</strong>`;
+        document.getElementById('db-tables-body').innerHTML = data.tables.map(t =>
+            `<tr><td><code>${t.table}</code></td><td><strong>${t.rows}</strong></td></tr>`
+        ).join('');
+        const bList = document.getElementById('db-backups-list');
+        bList.innerHTML = data.backups.length === 0
+            ? '<div style="color:var(--muted); font-size:0.85rem;">Még nincs biztonsági mentés.</div>'
+            : data.backups.map(b => `<div class="list-item"><span>📦 ${b}</span></div>`).join('');
+    }
+
+    async function runDbSync() {
+        const res = await fetch('/api/system/db-sync', { method: 'POST' });
+        if (res.ok) { showToast('Séma sikeresen szinkronizálva!'); loadDbInfo(); }
+    }
+
+    async function runDbBackup() {
+        const res = await fetch('/api/system/db-backup', { method: 'POST' });
+        const data = await res.json();
+        if (res.ok) { showToast(`Mentés elkészült: ${data.file}`); loadDbInfo(); }
+    }
+
+    async function runDbVacuum() {
+        const res = await fetch('/api/system/db-vacuum', { method: 'POST' });
+        if (res.ok) { showToast('Adatbázis tömörítve (VACUUM)!'); loadDbInfo(); }
+    }
+
+    async function runDbReset() {
+        if (!confirm('Biztosan törlöd és alaphelyzetbe állítod az adatbázist?')) return;
+        const res = await fetch('/api/system/db-reset', { method: 'POST' });
+        if (res.ok) { showToast('Adatbázis alaphelyzetbe állítva!'); loadDbInfo(); initAll(); }
+    }
+
+    async function execTerminal() {
+        const input = document.getElementById('terminal-input');
+        const out = document.getElementById('terminal-output');
+        const cmd = input.value.trim();
+        if (!cmd) return;
+        input.value = '';
+        out.innerHTML += `<span class="log-cmd">&gt; ${escapeHtml(cmd)}</span>\n`;
+        const res = await fetch('/api/system/terminal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: cmd })
+        });
+        const data = await res.json();
+        if (data.stdout) out.innerHTML += escapeHtml(data.stdout);
+        if (data.stderr) out.innerHTML += `<span class="log-err">${escapeHtml(data.stderr)}</span>`;
+        out.innerHTML += `\n`;
+        out.scrollTop = out.scrollHeight;
+    }
+
+    async function loadSystemLogs() {
+        const res = await fetch('/api/system/logs');
+        const data = await res.json();
+        rawLogCache = data.content || '';
+        document.getElementById('log-size-badge').textContent = `${data.size_kb} KB`;
+        renderFilteredLogs();
+    }
+
+    function renderFilteredLogs() {
+        const viewer = document.getElementById('log-viewer');
+        const filter = document.getElementById('log-filter').value;
+        if (!rawLogCache.trim()) {
+            viewer.innerHTML = '<span style="color:var(--success);">✅ Nincs rögzített hiba vagy figyelmeztetés a naplóban.</span>';
+            return;
+        }
+        const lines = rawLogCache.split('\n');
+        const filtered = lines.filter(line => {
+            if (filter === 'ERROR_ONLY') return line.includes('[ERROR]') || line.includes('[CRITICAL]') || !line.startsWith('[');
+            if (filter === 'PYTHON') return line.includes('[PYTHON]') || !line.startsWith('[');
+            if (filter === 'ENGINE') return line.includes('[ENGINE]');
+            return true;
+        });
+        viewer.innerHTML = filtered.map(line => {
+            const safe = escapeHtml(line);
+            if (line.includes('[ERROR]') || line.includes('[CRITICAL]')) return `<span class="log-err">${safe}</span>`;
+            if (line.includes('[WARNING]')) return `<span class="log-warn">${safe}</span>`;
+            return safe;
+        }).join('\n');
+        viewer.scrollTop = viewer.scrollHeight;
+    }
+
+    async function clearSystemLogs() {
+        await fetch('/api/system/logs', { method: 'DELETE' });
+        showToast('Hibanapló kiürítve!');
+        loadSystemLogs();
+    }
+
+    async function triggerTestError() {
+        await fetch('/api/system/logs/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ level: 'ERROR', message: 'Manuális teszt hibaüzenet.' })
+        });
+        showToast('Teszt hiba rögzítve!');
+        loadSystemLogs();
+    }
+
+    function escapeHtml(str) {
+        return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // --- ÉPÜLET & HŐVISSZATARTÁS ---
+    function updateUPreview() {
+        const wallCm = parseFloat(document.getElementById('env-wall-cm').value) || 30;
+        const facType = document.getElementById('env-facade-type').value;
+        const facCm = parseFloat(document.getElementById('env-facade-cm').value) || 0;
+        const slabType = document.getElementById('env-slab-ins-type').value;
+        const slabCm = parseFloat(document.getElementById('env-slab-cm').value) || 0;
+
+        let rWall = (wallCm / 100) / 0.45 + 0.17;
+        const lambdaMap = { 'none': 1, 'eps': 0.038, 'graphite_eps': 0.031, 'rockwool': 0.036, 'glasswool': 0.039, 'cellulose': 0.038, 'pur': 0.024 };
+        if (facType !== 'none' && facCm > 0) rWall += (facCm / 100) / (lambdaMap[facType] || 0.038);
+        const uWall = (1 / rWall).toFixed(2);
+
+        let rSlab = 0.35;
+        if (slabType !== 'none' && slabCm > 0) rSlab += (slabCm / 100) / (lambdaMap[slabType] || 0.038);
+        const uSlab = (1 / rSlab).toFixed(2);
+
+        document.getElementById('u-preview').innerHTML =
+            `📊 <strong>Becsült hőátbocsátási tényezők (U):</strong> &nbsp; Falazat: <strong>${uWall} W/m²K</strong> &nbsp;|&nbsp; Födém: <strong>${uSlab} W/m²K</strong>`;
+    }
+
+    async function loadBuilding() {
+        const res = await fetch('/api/settings/building');
+        const data = await res.json();
+        document.getElementById('b-address').value = data.address || '';
+        document.getElementById('b-area').value = data.total_area_m2 || '';
+        document.getElementById('b-height').value = data.ceiling_height_m || 2.7;
+
+        document.getElementById('env-wall-mat').value = data.wall_material || 'brick_old';
+        document.getElementById('env-wall-cm').value = data.wall_thickness_cm ?? 30;
+        document.getElementById('env-facade-type').value = data.facade_insulation_type || 'none';
+        document.getElementById('env-facade-cm').value = data.facade_insulation_cm ?? 0;
+        document.getElementById('env-slab-type').value = data.slab_type || 'concrete';
+        document.getElementById('env-slab-ins-type').value = data.slab_insulation_type || 'none';
+        document.getElementById('env-slab-cm').value = data.slab_insulation_cm ?? 0;
+        document.getElementById('env-plinth-cm').value = data.plinth_insulation_cm ?? 0;
+        document.getElementById('env-floor-cm').value = data.floor_insulation_cm ?? 0;
+        updateUPreview();
+    }
+
+    async function saveBuilding() {
+        await fetch('/api/settings/building', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                address: document.getElementById('b-address').value,
+                total_area_m2: parseFloat(document.getElementById('b-area').value) || 0,
+                ceiling_height_m: parseFloat(document.getElementById('b-height').value) || 2.7
+            })
+        });
+        showToast('Épület alapadatok elmentve!');
+    }
+
+    async function saveEnvelope() {
+        await fetch('/api/settings/envelope', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                wall_material: document.getElementById('env-wall-mat').value,
+                wall_thickness_cm: parseFloat(document.getElementById('env-wall-cm').value) || 0,
+                facade_insulation_type: document.getElementById('env-facade-type').value,
+                facade_insulation_cm: parseFloat(document.getElementById('env-facade-cm').value) || 0,
+                slab_type: document.getElementById('env-slab-type').value,
+                slab_insulation_type: document.getElementById('env-slab-ins-type').value,
+                slab_insulation_cm: parseFloat(document.getElementById('env-slab-cm').value) || 0,
+                plinth_insulation_cm: parseFloat(document.getElementById('env-plinth-cm').value) || 0,
+                floor_insulation_cm: parseFloat(document.getElementById('env-floor-cm').value) || 0
+            })
+        });
+        showToast('Szigetelési adatok elmentve!');
+    }
+
+    function calcWtArea() {
+        const w = parseFloat(document.getElementById('wt-w').value) || 0;
+        const h = parseFloat(document.getElementById('wt-h').value) || 0;
+        if (w > 0 && h > 0) document.getElementById('wt-area').value = ((w * h) / 10000).toFixed(2);
+    }
+
+    async function loadWindowTypes() {
+        const res = await fetch('/api/settings/window-types');
+        windowTypesCache = await res.json();
+        const list = document.getElementById('window-types-list');
+        list.innerHTML = '';
+        if (windowTypesCache.length === 0) {
+            list.innerHTML = '<div style="color:var(--muted); font-size:0.86rem;">Még nincs felvett nyílászáró típus.</div>';
+            return;
+        }
+        windowTypesCache.forEach(wt => {
+            const dim = (wt.width_cm > 0 && wt.height_cm > 0) ? `${wt.width_cm}×${wt.height_cm} cm • ` : '';
+            const item = document.createElement('div');
+            item.className = 'list-item';
+            item.innerHTML = `
+                <div>
+                    <span class="badge badge-win">${OPENING_LABELS[wt.opening_type]}</span>
+                    <strong>${wt.name}</strong> &nbsp;—&nbsp;
+                    ${dim}<strong>${wt.area_m2} m²</strong> &nbsp;•&nbsp;
+                    ${FRAME_LABELS[wt.frame_material] || wt.frame_material}, ${wt.glazing_layers} rétegű üveg
+                </div>
+                <button class="btn btn-danger" onclick="deleteWindowType(${wt.id})">Törlés</button>
+            `;
+            list.appendChild(item);
+        });
+    }
+
+    async function addWindowType() {
+        const name = document.getElementById('wt-name').value.trim();
+        const opening_type = document.getElementById('wt-type').value;
+        const frame_material = document.getElementById('wt-mat').value;
+        const glazing_layers = parseInt(document.getElementById('wt-layers').value) || 2;
+        const gas_lowe = document.getElementById('wt-gas').value;
+        const width_cm = parseFloat(document.getElementById('wt-w').value) || 0;
+        const height_cm = parseFloat(document.getElementById('wt-h').value) || 0;
+        const area_m2 = parseFloat(document.getElementById('wt-area').value) || 0;
+
+        if (!name || area_m2 <= 0) { alert('Add meg a nyílászáró nevét és a méretét!'); return; }
+        await fetch('/api/settings/window-types', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, opening_type, frame_material, glazing_layers, gas_lowe, width_cm, height_cm, area_m2 })
+        });
+        document.getElementById('wt-name').value = '';
+        document.getElementById('wt-w').value = '';
+        document.getElementById('wt-h').value = '';
+        document.getElementById('wt-area').value = '';
+        showToast(`"${name}" típus hozzáadva!`);
+        await loadWindowTypes();
+        loadRooms();
+    }
+
+    async function deleteWindowType(id) {
+        if (!confirm('Törlöd ezt a nyílászáró típust?')) return;
+        await fetch(`/api/settings/window-types/${id}`, { method: 'DELETE' });
+        await loadWindowTypes();
+        loadRooms();
+    }
+
+    // --- GÉPÉSZET ALFÜL 1: HŐLEADÓK ---
+    function onEmitterCatChange() {
+        const cat = document.getElementById('em-cat').value;
+        if (cat === 'radiator') document.getElementById('em-mat').value = 'steel';
+        else if (cat === 'fancoil') document.getElementById('em-mat').value = 'copper_alu';
+        else document.getElementById('em-mat').value = 'pex';
+    }
+
+    async function loadHeatEmitters() {
+        const res = await fetch('/api/settings/heat-emitters');
+        heatEmittersCache = await res.json();
+        const list = document.getElementById('heat-emitters-list');
+        list.innerHTML = '';
+
+        if (heatEmittersCache.length === 0) {
+            list.innerHTML = '<div style="color:var(--muted); font-size:0.86rem;">Még nincs felvett hőleadó (pl. Radiátor, Fancoil).</div>';
+            return;
+        }
+
+        heatEmittersCache.forEach(em => {
+            let parts = [`<strong>${em.power_kw} kW</strong>`];
+            if (em.size_text) parts.push(`Méret: ${em.size_text}`);
+            if (em.sub_type) parts.push(`Típus: ${em.sub_type}`);
+            if (em.material) parts.push(`Anyag: ${MATERIAL_LABELS[em.material] || em.material}`);
+
+            const item = document.createElement('div');
+            item.className = 'list-item';
+            item.innerHTML = `
+                <div>
+                    <span class="badge">${EMITTER_CAT_LABELS[em.category] || em.category}</span>
+                    <strong>${em.name}</strong> &nbsp;—&nbsp; ${parts.join(' • ')}
+                </div>
+                <button class="btn btn-danger" onclick="deleteHeatEmitter(${em.id})">Törlés</button>
+            `;
+            list.appendChild(item);
+        });
+    }
+
+    async function addHeatEmitter() {
+        const category = document.getElementById('em-cat').value;
+        const name = document.getElementById('em-name').value.trim();
+        const size_text = document.getElementById('em-size').value.trim();
+        const sub_type = document.getElementById('em-subtype').value.trim();
+        const material = document.getElementById('em-mat').value;
+        const power_kw = parseFloat(document.getElementById('em-kw').value) || 0;
+
+        if (!name || power_kw <= 0) { alert('Add meg a hőleadó nevét és a teljesítményét (kW)!'); return; }
+        await fetch('/api/settings/heat-emitters', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, category, size_text, sub_type, material, power_kw })
+        });
+        document.getElementById('em-name').value = '';
+        document.getElementById('em-size').value = '';
+        document.getElementById('em-subtype').value = '';
+        document.getElementById('em-kw').value = '';
+        showToast(`"${name}" hőleadó hozzáadva!`);
+        await loadHeatEmitters();
+        loadRooms();
+    }
+
+    async function deleteHeatEmitter(id) {
+        if (!confirm('Törlöd ezt a hőleadó típust?')) return;
+        await fetch(`/api/settings/heat-emitters/${id}`, { method: 'DELETE' });
+        await loadHeatEmitters();
+        loadRooms();
+    }
+
+    // --- GÉPÉSZET ALFÜL 2: HŐTERMELŐK ---
+    function onGeneratorCatChange() {
+        const cat = document.getElementById('gen-cat').value;
+        const isHpOrAc = (cat === 'ac' || cat === 'heat_pump');
+        const isBoilerOrFire = (cat === 'wood_boiler' || cat === 'gas_boiler' || cat === 'electric_boiler' || cat === 'fireplace');
+        const isPanel = (cat === 'electric_convector' || cat === 'infrared_panel');
+
+        if (cat === 'heat_pump' || cat === 'wood_boiler' || cat === 'gas_boiler' || cat === 'electric_boiler') {
+            document.getElementById('gen-scope').value = 'central';
+        } else {
+            document.getElementById('gen-scope').value = 'room';
+        }
+
+        document.getElementById('gen-scop-wrap').style.display = isHpOrAc ? 'flex' : 'none';
+        document.getElementById('gen-eff-wrap').style.display = isBoilerOrFire ? 'flex' : 'none';
+        document.getElementById('gen-size-wrap').style.display = isPanel ? 'flex' : 'none';
+        document.getElementById('gen-subtype-wrap').style.display = (cat === 'electric_fan') ? 'none' : 'flex';
+    }
+
+    async function loadHeatGenerators() {
+        const res = await fetch('/api/settings/heat-generators');
+        heatGeneratorsCache = await res.json();
+        const list = document.getElementById('heat-generators-list');
+        list.innerHTML = '';
+
+        if (heatGeneratorsCache.length === 0) {
+            list.innerHTML = '<div style="color:var(--muted); font-size:0.86rem;">Még nincs felvett hőtermelő.</div>';
+            return;
+        }
+
+        heatGeneratorsCache.forEach(gen => {
+            let parts = [`<strong>${gen.power_kw} kW</strong>`];
+            if (gen.sub_type) parts.push(gen.sub_type);
+            if (gen.size_text) parts.push(`Méret: ${gen.size_text}`);
+            if (gen.scop > 0) parts.push(`SCOP: ${gen.scop}`);
+            if (gen.efficiency_pct > 0) parts.push(`Hatásfok: ${gen.efficiency_pct}%`);
+
+            const scopeBadge = gen.scope === 'central'
+                ? '<span class="badge badge-central">Központi</span>'
+                : '<span class="badge badge-gen">Helyiséghez kötött</span>';
+
+            const item = document.createElement('div');
+            item.className = 'list-item';
+            item.innerHTML = `
+                <div>
+                    ${scopeBadge}
+                    <span class="badge">${GENERATOR_CAT_LABELS[gen.category] || gen.category}</span>
+                    <strong>${gen.name}</strong> &nbsp;—&nbsp; ${parts.join(' • ')}
+                </div>
+                <button class="btn btn-danger" onclick="deleteHeatGenerator(${gen.id})">Törlés</button>
+            `;
+            list.appendChild(item);
+        });
+    }
+
+    async function addHeatGenerator() {
+        const category = document.getElementById('gen-cat').value;
+        const name = document.getElementById('gen-name').value.trim();
+        const scope = document.getElementById('gen-scope').value;
+        const sub_type = document.getElementById('gen-subtype').value.trim();
+        const size_text = document.getElementById('gen-size').value.trim();
+        const power_kw = parseFloat(document.getElementById('gen-kw').value) || 0;
+        const scop = parseFloat(document.getElementById('gen-scop').value) || 0;
+        const efficiency_pct = parseFloat(document.getElementById('gen-eff').value) || 0;
+
+        if (!name || power_kw <= 0) { alert('Add meg a hőtermelő nevét és a teljesítményét (kW)!'); return; }
+        await fetch('/api/settings/heat-generators', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, category, scope, size_text, sub_type, power_kw, scop, efficiency_pct })
+        });
+        document.getElementById('gen-name').value = '';
+        document.getElementById('gen-subtype').value = '';
+        document.getElementById('gen-size').value = '';
+        document.getElementById('gen-kw').value = '';
+        document.getElementById('gen-scop').value = '';
+        document.getElementById('gen-eff').value = '';
+        showToast(`"${name}" hőtermelő hozzáadva!`);
+        await loadHeatGenerators();
+        loadRooms();
+    }
+
+    async function deleteHeatGenerator(id) {
+        if (!confirm('Törlöd ezt a hőtermelőt?')) return;
+        await fetch(`/api/settings/heat-generators/${id}`, { method: 'DELETE' });
+        await loadHeatGenerators();
+        loadRooms();
+    }
+
+    // --- GÉPÉSZET ALFÜL 3: EGYÉB HVAC KOMPONENSEK ---
+    function onHvacCatChange() {
+        const cat = document.getElementById('hvac-cat').value;
+        document.getElementById('hvac-vol-wrap').style.display = (cat === 'buffer_tank' || cat === 'expansion_vessel') ? 'flex' : 'none';
+        document.getElementById('hvac-circuits-wrap').style.display = (cat === 'manifold') ? 'flex' : 'none';
+        document.getElementById('manifold-circuits-editor').style.display = (cat === 'manifold') ? 'block' : 'none';
+        document.getElementById('hvac-kw-wrap').style.display = (cat === 'heat_exchanger' || cat === 'hydraulic_separator') ? 'flex' : 'none';
+        document.getElementById('hvac-w-wrap').style.display = (cat === 'pump') ? 'flex' : 'none';
+
+        if (cat === 'manifold') {
+            renderManifoldCircuits();
+        }
+    }
+
+    function renderManifoldCircuits() {
+        const count = Math.min(24, Math.max(1, parseInt(document.getElementById('hvac-circuits-cnt').value) || 1));
+        const grid = document.getElementById('manifold-circuits-grid');
+        grid.innerHTML = '';
+        for (let i = 1; i <= count; i++) {
+            const row = document.createElement('div');
+            row.className = 'circuit-row';
+            row.innerHTML = `
+                <span class="badge" style="margin:0;">${i}. kör</span>
+                <input type="text" id="mc-name-${i}" placeholder="Kör neve (pl. Fancoil 1)" style="flex:1; min-width:90px; padding:5px 8px;">
+                <input type="number" step="0.1" id="mc-flow-${i}" placeholder="L/p" value="6.0" style="width:65px; padding:5px 6px;" title="Térfogatáram (liter/perc)">
+                <span style="font-size:0.75rem; color:var(--muted);">L/p</span>
+            `;
+            grid.appendChild(row);
+        }
+    }
+
+    async function loadHvacComponents() {
+        const res = await fetch('/api/settings/hvac-components');
+        const items = await res.json();
+        const list = document.getElementById('hvac-components-list');
+        list.innerHTML = '';
+
+        if (items.length === 0) {
+            list.innerHTML = '<div style="color:var(--muted); font-size:0.86rem;">Még nincs felvett HVAC komponens (puffertartály, osztó-gyűjtő, hőcserélő, szivattyú...).</div>';
+            return;
+        }
+
+        items.forEach(c => {
+            let details = [];
+            if (c.volume_l > 0) details.push(`Térfogat: <strong>${c.volume_l} liter</strong>`);
+            if (c.power_kw > 0) details.push(`Átadóképesség: <strong>${c.power_kw} kW</strong>`);
+            if (c.power_w > 0) details.push(`Teljesítmény: <strong>${c.power_w} W</strong>`);
+            if (c.circuits_count > 0) {
+                const totalFlow = (c.circuits || []).reduce((acc, x) => acc + (parseFloat(x.flow_lpm) || 0), 0).toFixed(1);
+                details.push(`<strong>${c.circuits_count} kör</strong> (össz. ${totalFlow} L/perc)`);
+            }
+            if (c.attached_to) details.push(`Hely/Eszköz: <em>${c.attached_to}</em>`);
+            if (c.specs_text) details.push(c.specs_text);
+
+            let circuitsSubHtml = '';
+            if (c.category === 'manifold' && c.circuits && c.circuits.length > 0) {
+                const tags = c.circuits.map(x => `<span class="badge" style="margin-top:4px;">${x.index}. ${x.name || 'Kör'}: ${x.flow_lpm} L/perc</span>`).join(' ');
+                circuitsSubHtml = `<div style="margin-top:4px;">${tags}</div>`;
+            }
+
+            const item = document.createElement('div');
+            item.className = 'list-item';
+            item.innerHTML = `
+                <div>
+                    <div>
+                        <span class="badge badge-hvac">${HVAC_CAT_LABELS[c.category] || c.category}</span>
+                        <strong>${c.name}</strong> ${details.length ? '— ' + details.join(' • ') : ''}
+                    </div>
+                    ${circuitsSubHtml}
+                </div>
+                <button class="btn btn-danger" onclick="deleteHvacComponent(${c.id})">Törlés</button>
+            `;
+            list.appendChild(item);
+        });
+    }
+
+    async function addHvacComponent() {
+        const category = document.getElementById('hvac-cat').value;
+        const name = document.getElementById('hvac-name').value.trim();
+        if (!name) { alert('Add meg a komponens nevét!'); return; }
+
+        const volume_l = parseFloat(document.getElementById('hvac-vol').value) || 0;
+        const power_kw = parseFloat(document.getElementById('hvac-kw').value) || 0;
+        const power_w = parseFloat(document.getElementById('hvac-w').value) || 0;
+        const attached_to = document.getElementById('hvac-attached').value.trim();
+        const specs_text = document.getElementById('hvac-specs').value.trim();
+
+        let circuits_count = 0;
+        let flow_rate_lpm = 0;
+        let circuits = [];
+
+        if (category === 'manifold') {
+            circuits_count = Math.min(24, Math.max(1, parseInt(document.getElementById('hvac-circuits-cnt').value) || 1));
+            for (let i = 1; i <= circuits_count; i++) {
+                const cname = (document.getElementById(`mc-name-${i}`)?.value || '').trim() || `${i}. fűtési kör`;
+                const cflow = parseFloat(document.getElementById(`mc-flow-${i}`)?.value) || 0;
+                circuits.push({ index: i, name: cname, flow_lpm: cflow });
+                flow_rate_lpm += cflow;
+            }
+        }
+
+        await fetch('/api/settings/hvac-components', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name,
+                category,
+                volume_l: (category === 'buffer_tank' || category === 'expansion_vessel') ? volume_l : 0,
+                power_kw: (category === 'heat_exchanger' || category === 'hydraulic_separator') ? power_kw : 0,
+                power_w: (category === 'pump') ? power_w : 0,
+                circuits_count,
+                flow_rate_lpm: parseFloat(flow_rate_lpm.toFixed(2)),
+                circuits,
+                attached_to,
+                specs_text
+            })
+        });
+
+        document.getElementById('hvac-name').value = '';
+        document.getElementById('hvac-vol').value = '';
+        document.getElementById('hvac-kw').value = '';
+        document.getElementById('hvac-w').value = '';
+        document.getElementById('hvac-attached').value = '';
+        document.getElementById('hvac-specs').value = '';
+        showToast(`"${name}" HVAC komponens hozzáadva!`);
+        loadHvacComponents();
+    }
+
+    async function deleteHvacComponent(id) {
+        if (!confirm('Törlöd ezt a HVAC komponenst?')) return;
+        await fetch(`/api/settings/hvac-components/${id}`, { method: 'DELETE' });
+        loadHvacComponents();
+    }
+
+    // --- NAPENERGIA ---
+    async function loadSolar() {
+        const res = await fetch('/api/settings/solar');
+        const data = await res.json();
+        document.getElementById('sol-kwp').value = data.pv_kwp ?? '';
+        document.getElementById('sol-tilt').value = data.pv_tilt_deg ?? 35;
+        document.getElementById('sol-strings').value = data.pv_strings ?? 2;
+        document.getElementById('sol-inv-kw').value = data.inverter_kw ?? '';
+        document.getElementById('sol-inv-phases').value = data.inverter_phases ?? 3;
+        document.getElementById('sol-inv-type').value = data.inverter_type || 'hybrid';
+        document.getElementById('sol-bat-kwh').value = data.battery_kwh ?? '';
+        document.getElementById('sol-bat-volt').value = data.battery_voltage_type || '48v';
+        document.getElementById('sol-bat-soc').value = data.battery_soc_min ?? 15;
+        document.getElementById('sol-bat-soh').value = data.battery_soh ?? 100;
+    }
+
+    async function saveSolar() {
+        await fetch('/api/settings/solar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                pv_kwp: parseFloat(document.getElementById('sol-kwp').value) || 0,
+                pv_tilt_deg: parseFloat(document.getElementById('sol-tilt').value) || 35,
+                pv_strings: parseInt(document.getElementById('sol-strings').value) || 1,
+                inverter_kw: parseFloat(document.getElementById('sol-inv-kw').value) || 0,
+                inverter_phases: parseInt(document.getElementById('sol-inv-phases').value) || 3,
+                inverter_type: document.getElementById('sol-inv-type').value,
+                battery_kwh: parseFloat(document.getElementById('sol-bat-kwh').value) || 0,
+                battery_voltage_type: document.getElementById('sol-bat-volt').value,
+                battery_soc_min: parseFloat(document.getElementById('sol-bat-soc').value) || 15,
+                battery_soh: parseFloat(document.getElementById('sol-bat-soh').value) || 100
+            })
+        });
+        showToast('Napenergia és akkumulátor adatok elmentve!');
+    }
+
+    // --- HELYISÉGEK ---
+    async function addRoom() {
+        const nameInput = document.getElementById('new-room-name');
+        const areaInput = document.getElementById('new-room-area');
+        if (!nameInput.value.trim()) return;
+        await fetch('/api/settings/rooms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: nameInput.value, area_m2: parseFloat(areaInput.value) || 0 })
+        });
+        nameInput.value = '';
+        areaInput.value = '';
+        showToast('Helyiség hozzáadva!');
+        loadRooms();
+    }
+
+    async function deleteRoom(id) {
+        if (!confirm('Törlöd a helyiséget?')) return;
+        await fetch(`/api/settings/rooms/${id}`, { method: 'DELETE' });
+        loadRooms();
+    }
+
+    async function assignOpening(roomId) {
+        const wtSelect = document.getElementById(`op-wt-${roomId}`);
+        if (!wtSelect || !wtSelect.value) { alert('Előbb vegyél fel nyílászáró típust a Hővisszatartás fülön!'); return; }
+        await fetch('/api/settings/openings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                room_id: roomId,
+                window_type_id: parseInt(wtSelect.value),
+                quantity: parseInt(document.getElementById(`op-qty-${roomId}`).value) || 1,
+                note: document.getElementById(`op-note-${roomId}`).value
+            })
+        });
+        showToast('Nyílászáró hozzárendelve!');
+        loadRooms();
+    }
+
+    async function deleteOpening(id) {
+        await fetch(`/api/settings/openings/${id}`, { method: 'DELETE' });
+        loadRooms();
+    }
+
+    async function assignEmitter(roomId) {
+        const emSelect = document.getElementById(`em-sel-${roomId}`);
+        if (!emSelect || !emSelect.value) { alert('Előbb vegyél fel hőleadót az Épületgépészet fülön!'); return; }
+        await fetch('/api/settings/room-emitters', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                room_id: roomId,
+                emitter_id: parseInt(emSelect.value),
+                quantity: parseInt(document.getElementById(`em-qty-${roomId}`).value) || 1,
+                note: document.getElementById(`em-note-${roomId}`).value
+            })
+        });
+        showToast('Hőleadó hozzárendelve!');
+        loadRooms();
+    }
+
+    async function deleteRoomEmitter(id) {
+        await fetch(`/api/settings/room-emitters/${id}`, { method: 'DELETE' });
+        loadRooms();
+    }
+
+    async function assignGenerator(roomId) {
+        const genSelect = document.getElementById(`gen-sel-${roomId}`);
+        if (!genSelect || !genSelect.value) { alert('Előbb vegyél fel helyi hőtermelőt az Épületgépészet fülön!'); return; }
+        await fetch('/api/settings/room-generators', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                room_id: roomId,
+                generator_id: parseInt(genSelect.value),
+                quantity: parseInt(document.getElementById(`gen-qty-${roomId}`).value) || 1,
+                note: document.getElementById(`gen-note-${roomId}`).value
+            })
+        });
+        showToast('Hőtermelő hozzárendelve!');
+        loadRooms();
+    }
+
+    async function deleteRoomGenerator(id) {
+        await fetch(`/api/settings/room-generators/${id}`, { method: 'DELETE' });
+        loadRooms();
+    }
+
+    async function loadRooms() {
+        const res = await fetch('/api/settings/rooms');
+        const rooms = await res.json();
+        const container = document.getElementById('rooms-container');
+        container.innerHTML = '';
+
+        let wtOptionsHtml = windowTypesCache.length === 0
+            ? '<option value="">-- Nincs felvett nyílászáró --</option>'
+            : windowTypesCache.map(wt => `<option value="${wt.id}">${wt.name} (${wt.area_m2} m²)</option>`).join('');
+
+        let emOptionsHtml = heatEmittersCache.length === 0
+            ? '<option value="">-- Nincs felvett hőleadó --</option>'
+            : heatEmittersCache.map(em => `<option value="${em.id}">${em.name} (${EMITTER_CAT_LABELS[em.category]}, ${em.power_kw} kW)</option>`).join('');
+
+        const roomGenerators = heatGeneratorsCache.filter(g => g.scope === 'room');
+        let genOptionsHtml = roomGenerators.length === 0
+            ? '<option value="">-- Nincs helyi hőtermelő --</option>'
+            : roomGenerators.map(g => `<option value="${g.id}">${g.name} (${GENERATOR_CAT_LABELS[g.category]}, ${g.power_kw} kW)</option>`).join('');
+
+        rooms.forEach(room => {
+            const totalOpeningArea = room.openings.reduce((acc, o) => acc + ((o.area_m2 || 0) * (o.quantity || 1)), 0).toFixed(2);
+            const emitterKw = room.emitters.reduce((acc, e) => acc + ((e.power_kw || 0) * (e.quantity || 1)), 0);
+            const genKw = room.generators.reduce((acc, g) => acc + ((g.power_kw || 0) * (g.quantity || 1)), 0);
+            const totalHeatingKw = (emitterKw + genKw).toFixed(2);
+
+            let openingsHtml = room.openings.map(o => {
+                const sumArea = ((o.area_m2 || 0) * (o.quantity || 1)).toFixed(2);
+                const noteTxt = o.note ? ` <em>(${o.note})</em>` : '';
+                return `
+                    <div class="list-item">
+                        <div>
+                            <span class="badge badge-win">${OPENING_LABELS[o.opening_type]}</span>
+                            <strong>${o.quantity}× ${o.wt_name}</strong>${noteTxt} — <strong>${sumArea} m²</strong>
+                        </div>
+                        <button class="btn btn-danger" onclick="deleteOpening(${o.id})">Törlés</button>
+                    </div>
+                `;
+            }).join('');
+
+            let emittersHtml = room.emitters.map(e => {
+                const sumKw = ((e.power_kw || 0) * (e.quantity || 1)).toFixed(2);
+                const noteTxt = e.note ? ` <em>(${e.note})</em>` : '';
+                return `
+                    <div class="list-item">
+                        <div>
+                            <span class="badge">${EMITTER_CAT_LABELS[e.category] || e.category}</span>
+                            <strong>${e.quantity}× ${e.em_name}</strong>${noteTxt} — <strong>${sumKw} kW</strong>
+                        </div>
+                        <button class="btn btn-danger" onclick="deleteRoomEmitter(${e.id})">Törlés</button>
+                    </div>
+                `;
+            }).join('');
+
+            let generatorsHtml = room.generators.map(g => {
+                const sumKw = ((g.power_kw || 0) * (g.quantity || 1)).toFixed(2);
+                const noteTxt = g.note ? ` <em>(${g.note})</em>` : '';
+                const scopTxt = g.scop > 0 ? ` • SCOP ${g.scop}` : '';
+                return `
+                    <div class="list-item">
+                        <div>
+                            <span class="badge badge-gen">${GENERATOR_CAT_LABELS[g.category] || g.category}</span>
+                            <strong>${g.quantity}× ${g.gen_name}</strong>${noteTxt} — <strong>${sumKw} kW</strong>${scopTxt}
+                        </div>
+                        <button class="btn btn-danger" onclick="deleteRoomGenerator(${g.id})">Törlés</button>
+                    </div>
+                `;
+            }).join('');
+
+            const box = document.createElement('div');
+            box.className = 'room-box';
+            box.innerHTML = `
+                <div class="room-header">
+                    <div>
+                        <h3>${room.name}</h3>
+                        <div class="room-stats">
+                            Alapterület: <strong>${room.area_m2} m²</strong> &nbsp;|&nbsp;
+                            Nyílászárók: <strong>${totalOpeningArea} m²</strong> &nbsp;|&nbsp;
+                            Összes beépített fűtőteljesítmény: <strong>${totalHeatingKw} kW</strong>
+                        </div>
+                    </div>
+                    <button class="btn btn-danger" onclick="deleteRoom(${room.id})">Helyiség törlése</button>
+                </div>
+
+                <div class="room-grid-3">
+                    <div>
+                        <h4>🪟 Nyílászárók</h4>
+                        <div class="item-list">${openingsHtml || '<div style="color:var(--muted); font-size:0.82rem;">Nincs hozzárendelve.</div>'}</div>
+                        <div class="form-row">
+                            <div class="field" style="min-width: 130px;">
+                                <select id="op-wt-${room.id}">${wtOptionsHtml}</select>
+                            </div>
+                            <div class="field" style="max-width: 58px;">
+                                <input type="number" min="1" id="op-qty-${room.id}" value="1">
+                            </div>
+                            <div class="field" style="max-width: 100px;">
+                                <input type="text" id="op-note-${room.id}" placeholder="Megj.">
+                            </div>
+                            <button class="btn" onclick="assignOpening(${room.id})">+</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <h4>🌡️ Hőleadók (Radiátor, Fancoil)</h4>
+                        <div class="item-list">${emittersHtml || '<div style="color:var(--muted); font-size:0.82rem;">Nincs hozzárendelve.</div>'}</div>
+                        <div class="form-row">
+                            <div class="field" style="min-width: 130px;">
+                                <select id="em-sel-${room.id}">${emOptionsHtml}</select>
+                            </div>
+                            <div class="field" style="max-width: 58px;">
+                                <input type="number" min="1" id="em-qty-${room.id}" value="1">
+                            </div>
+                            <div class="field" style="max-width: 100px;">
+                                <input type="text" id="em-note-${room.id}" placeholder="Megj.">
+                            </div>
+                            <button class="btn" onclick="assignEmitter(${room.id})">+</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <h4>🔥 Helyi Hőtermelők (Klíma...)</h4>
+                        <div class="item-list">${generatorsHtml || '<div style="color:var(--muted); font-size:0.82rem;">Nincs hozzárendelve.</div>'}</div>
+                        <div class="form-row">
+                            <div class="field" style="min-width: 130px;">
+                                <select id="gen-sel-${room.id}">${genOptionsHtml}</select>
+                            </div>
+                            <div class="field" style="max-width: 58px;">
+                                <input type="number" min="1" id="gen-qty-${room.id}" value="1">
+                            </div>
+                            <div class="field" style="max-width: 100px;">
+                                <input type="text" id="gen-note-${room.id}" placeholder="Megj.">
+                            </div>
+                            <button class="btn" onclick="assignGenerator(${room.id})">+</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            container.appendChild(box);
+        });
+    }
+
+    async function initAll() {
+        await loadBuilding();
+        await loadWindowTypes();
+        await loadHeatEmitters();
+        await loadHeatGenerators();
+        await loadHvacComponents();
+        await loadSolar();
+        await loadRooms();
+    }
+
+    initAll();
+</script>
+<script src="/static/js/entities.js"></script>
+<script src="/static/js/global_edit.js"></script>
+<script src="/static/js/dashboard/dashboard_shell.js"></script>
+<script src="/static/js/hvac_params.js"></script>
+<script src="/static/js/entity_grouping.js"></script>
+<script src="/static/js/dashboard/tab_overview.js"></script>
+<script src="/static/js/dashboard/tab_heating.js"></script>
+<script src="/static/js/dashboard/tab_rooms.js"></script>
+<script src="/static/js/dashboard/tab_solar.js"></script>
+<script src="/static/js/system_general.js"></script>
+<script src="/static/js/ha_layout.js"></script>
+<script src="/static/js/analysis_view.js"></script>
+<script src="/static/js/roi_view.js"></script>
+<script src="/static/js/charts_view.js"></script>
+
+</body>
+</html>

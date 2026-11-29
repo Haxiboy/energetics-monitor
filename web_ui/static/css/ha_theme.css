@@ -1,0 +1,684 @@
+:root,
+html[data-skin="ha"] {
+    --ha-bg-primary: #111111;
+    --ha-bg-card: #1c1c1c;
+    --ha-bg-card-elevated: #242424;
+    --ha-bg-subpanel: rgba(255, 255, 255, 0.035);
+    --ha-bg-header: #16181d;
+    --ha-bg-sidebar: #1c1c1c;
+    --ha-bg-input: #141414;
+    --ha-border: rgba(255, 255, 255, 0.08);
+    --ha-border-strong: rgba(255, 255, 255, 0.15);
+    --ha-primary: #03a9f4;
+    --ha-primary-light: #29b6f6;
+    --ha-primary-tint: rgba(3, 169, 244, 0.16);
+    --ha-text: #e1e1e1;
+    --ha-text-strong: #ffffff;
+    --ha-text-muted: #9b9b9b;
+    --ha-success: #4caf50;
+    --ha-warning: #ff9800;
+    --ha-danger: #f44336;
+    --ha-radius-card: 12px;
+    --ha-radius-btn: 8px;
+    --ha-radius-nav: 10px;
+    --ha-radius-badge: 999px;
+    --ha-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+    --ha-header-height: 56px;
+    --ha-sidebar-width: 268px;
+
+    --bg: var(--ha-bg-primary);
+    --card: var(--ha-bg-card);
+    --border: var(--ha-border);
+    --text: var(--ha-text);
+    --muted: var(--ha-text-muted);
+    --accent: var(--ha-primary-light);
+}
+
+/* --- 2. SKIN: DARK (Éjfél Sötét) --- */
+html[data-skin="dark"] {
+    --ha-bg-primary: #090d16;
+    --ha-bg-card: #111827;
+    --ha-bg-card-elevated: #1e293b;
+    --ha-bg-subpanel: rgba(15, 23, 42, 0.65);
+    --ha-bg-header: #0b1120;
+    --ha-bg-sidebar: #0f172a;
+    --ha-bg-input: #090d16;
+    --ha-border: rgba(148, 163, 184, 0.14);
+    --ha-border-strong: rgba(148, 163, 184, 0.26);
+    --ha-primary: #3b82f6;
+    --ha-primary-light: #60a5fa;
+    --ha-primary-tint: rgba(59, 130, 246, 0.18);
+    --ha-text: #e2e8f0;
+    --ha-text-strong: #f8fafc;
+    --ha-text-muted: #94a3b8;
+    --ha-radius-card: 10px;
+    --ha-radius-btn: 8px;
+    --ha-radius-nav: 8px;
+    --ha-radius-badge: 999px;
+    --ha-card-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+/* --- 3. SKIN: LIGHT (Nappali Világos) --- */
+html[data-skin="light"] {
+    color-scheme: light;
+    --ha-bg-primary: #f1f5f9;
+    --ha-bg-card: #ffffff;
+    --ha-bg-card-elevated: #f8fafc;
+    --ha-bg-subpanel: #f8fafc;
+    --ha-bg-header: #ffffff;
+    --ha-bg-sidebar: #ffffff;
+    --ha-bg-input: #f8fafc;
+    --ha-border: rgba(15, 23, 42, 0.1);
+    --ha-border-strong: rgba(15, 23, 42, 0.2);
+    --ha-primary: #0284c7;
+    --ha-primary-light: #0369a1;
+    --ha-primary-tint: rgba(2, 132, 199, 0.12);
+    --ha-text: #1e293b;
+    --ha-text-strong: #0f172a;
+    --ha-text-muted: #64748b;
+    --ha-radius-card: 12px;
+    --ha-radius-btn: 8px;
+    --ha-radius-nav: 10px;
+    --ha-radius-badge: 999px;
+    --ha-card-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+
+    --bg: var(--ha-bg-primary);
+    --card: var(--ha-bg-card);
+    --border: var(--ha-border);
+    --text: var(--ha-text);
+    --muted: var(--ha-text-muted);
+    --accent: var(--ha-primary-light);
+}
+
+/* --- 4. SKIN: SZÖGLETES (Industrial Sharp - 0px mindenhol) --- */
+html[data-skin="sharp"] {
+    --ha-bg-primary: #121417;
+    --ha-bg-card: #191c21;
+    --ha-bg-card-elevated: #22262d;
+    --ha-bg-subpanel: rgba(255, 255, 255, 0.03);
+    --ha-bg-header: #16191e;
+    --ha-bg-sidebar: #181b20;
+    --ha-bg-input: #101215;
+    --ha-border: rgba(255, 255, 255, 0.16);
+    --ha-border-strong: rgba(255, 255, 255, 0.28);
+    --ha-primary: #f59e0b;
+    --ha-primary-light: #fbbf24;
+    --ha-primary-tint: rgba(245, 158, 11, 0.16);
+    --ha-text: #e5e7eb;
+    --ha-text-strong: #ffffff;
+    --ha-text-muted: #9ca3af;
+    --ha-radius-card: 0px;
+    --ha-radius-btn: 0px;
+    --ha-radius-nav: 0px;
+    --ha-radius-badge: 0px;
+    --ha-card-shadow: none;
+}
+
+/* --- 5. SKIN: HIGH-TECH (Sci-Fi / Telemetry HUD) --- */
+html[data-skin="hightech"] {
+    --ha-bg-primary: #030712;
+    --ha-bg-card: rgba(8, 18, 34, 0.88);
+    --ha-bg-card-elevated: rgba(12, 28, 52, 0.92);
+    --ha-bg-subpanel: rgba(0, 240, 255, 0.04);
+    --ha-bg-header: rgba(4, 11, 24, 0.95);
+    --ha-bg-sidebar: rgba(6, 14, 28, 0.95);
+    --ha-bg-input: #040b18;
+    --ha-border: rgba(0, 240, 255, 0.24);
+    --ha-border-strong: rgba(0, 240, 255, 0.48);
+    --ha-primary: #00d8ff;
+    --ha-primary-light: #38f8ff;
+    --ha-primary-tint: rgba(0, 216, 255, 0.16);
+    --ha-text: #d8f3ff;
+    --ha-text-strong: #ffffff;
+    --ha-text-muted: #7dd3fc;
+    --ha-radius-card: 4px;
+    --ha-radius-btn: 3px;
+    --ha-radius-nav: 4px;
+    --ha-radius-badge: 3px;
+    --ha-card-shadow: 0 0 18px rgba(0, 216, 255, 0.08), inset 0 0 12px rgba(0, 216, 255, 0.03);
+}
+
+html, body {
+    background-color: var(--ha-bg-primary) !important;
+    color: var(--ha-text) !important;
+    font-family: "Roboto", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+    font-variant-numeric: tabular-nums;
+}
+
+/* High-Tech finom telemetriai rács a háttéren */
+html[data-skin="hightech"] body {
+    background-image:
+        linear-gradient(rgba(0, 240, 255, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 240, 255, 0.04) 1px, transparent 1px) !important;
+    background-size: 28px 28px !important;
+    background-attachment: fixed !important;
+}
+
+/* --- Rögzített Felső Home Assistant App Bar --- */
+#ha-top-header {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    z-index: 1000;
+    height: var(--ha-header-height);
+    min-height: var(--ha-header-height);
+    background: var(--ha-bg-header) !important;
+    border-bottom: 1px solid var(--ha-border) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: 0 16px 0 10px !important;
+    box-sizing: border-box;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+html[data-skin="hightech"] #ha-top-header {
+    border-bottom: 1px solid rgba(0, 240, 255, 0.35) !important;
+    box-shadow: 0 2px 16px rgba(0, 216, 255, 0.14);
+    backdrop-filter: blur(8px);
+}
+
+.ha-header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+#ha-sidebar-toggle {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--ha-radius-nav);
+    border: none;
+    background: transparent;
+    color: var(--ha-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    padding: 0;
+}
+
+#ha-sidebar-toggle:hover {
+    background: var(--ha-primary-tint);
+    color: var(--ha-primary-light);
+}
+
+.ha-brand-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    user-select: none;
+}
+
+.ha-brand-logo {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--ha-radius-btn);
+    background: linear-gradient(135deg, var(--ha-primary) 0%, var(--ha-primary-light) 100%);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(3, 169, 244, 0.3);
+    flex-shrink: 0;
+}
+
+html[data-skin="hightech"] .ha-brand-logo {
+    color: #030712;
+    box-shadow: 0 0 12px rgba(0, 240, 255, 0.65);
+}
+
+.ha-brand-title {
+    font-size: 1.12rem;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--ha-text-strong);
+}
+
+html[data-skin="hightech"] .ha-brand-title {
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    font-weight: 600;
+    text-shadow: 0 0 10px rgba(0, 240, 255, 0.45);
+}
+
+/* --- Fő keretrendszer: Rögzített bal oldali menü + Görgethető munkaterület --- */
+#ha-app-shell {
+    display: block;
+    padding-top: var(--ha-header-height);
+    min-height: 100vh;
+    width: 100%;
+    box-sizing: border-box;
+    position: relative;
+}
+
+#ha-sidebar {
+    position: fixed !important;
+    top: var(--ha-header-height) !important;
+    left: 0 !important;
+    bottom: 0 !important;
+    height: calc(100vh - var(--ha-header-height)) !important;
+    width: var(--ha-sidebar-width);
+    min-width: var(--ha-sidebar-width);
+    max-width: var(--ha-sidebar-width);
+    background: var(--ha-bg-sidebar);
+    border-right: 1px solid var(--ha-border);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 12px 10px;
+    box-sizing: border-box;
+    transition:
+        width 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+        min-width 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+        max-width 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+        padding 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+        opacity 0.18s ease,
+        border-color 0.22s ease;
+    overflow-x: hidden;
+    overflow-y: auto;
+    z-index: 950;
+}
+
+body.ha-sidebar-collapsed #ha-sidebar {
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    border-right-color: transparent !important;
+    opacity: 0;
+    pointer-events: none;
+}
+
+#ha-sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100% !important;
+    min-width: 247px;
+    box-sizing: border-box;
+}
+
+#ha-sidebar-nav hr,
+#ha-sidebar-nav .divider,
+#ha-sidebar-nav .separator {
+    display: none !important;
+}
+
+/* Menüpontok: teljes szélességű kijelölő négyzet, elválasztó vonalak nélkül */
+#ha-sidebar-nav > button,
+#ha-sidebar-nav > a,
+#ha-sidebar-nav > .nav-item,
+#ha-sidebar-nav > .tab-btn {
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 12px !important;
+    padding: 10px 14px !important;
+    margin: 0 !important;
+    border: none !important;
+    border-top: none !important;
+    border-right: none !important;
+    border-bottom: none !important;
+    border-left: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    border-radius: var(--ha-radius-nav) !important;
+    background: transparent !important;
+    color: var(--ha-text-muted) !important;
+    font-size: 0.92rem !important;
+    font-weight: 500 !important;
+    text-align: left !important;
+    cursor: pointer;
+    text-decoration: none !important;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    box-sizing: border-box !important;
+}
+
+#ha-sidebar-nav > button::before,
+#ha-sidebar-nav > button::after,
+#ha-sidebar-nav > a::before,
+#ha-sidebar-nav > a::after,
+#ha-sidebar-nav > .nav-item::before,
+#ha-sidebar-nav > .nav-item::after,
+#ha-sidebar-nav > .tab-btn::before,
+#ha-sidebar-nav > .tab-btn::after {
+    display: none !important;
+    content: none !important;
+}
+
+#ha-sidebar-nav > button:hover,
+#ha-sidebar-nav > a:hover,
+#ha-sidebar-nav > .nav-item:hover,
+#ha-sidebar-nav > .tab-btn:hover {
+    background: var(--ha-bg-subpanel) !important;
+    color: var(--ha-text-strong) !important;
+}
+
+#ha-sidebar-nav > .ha-nav-active {
+    background: var(--ha-primary-tint) !important;
+    color: var(--ha-primary-light) !important;
+    font-weight: 600 !important;
+}
+
+html[data-skin="hightech"] #ha-sidebar-nav > .ha-nav-active {
+    border: 1px solid rgba(0, 240, 255, 0.45) !important;
+    box-shadow: inset 3px 0 0 #00f0ff, 0 0 12px rgba(0, 240, 255, 0.15) !important;
+}
+
+html[data-skin="sharp"] #ha-sidebar-nav > .ha-nav-active {
+    border: 1px solid var(--ha-primary) !important;
+}
+
+.ha-nav-icon {
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.ha-sidebar-footer {
+    width: 100% !important;
+    min-width: 247px;
+    padding-top: 10px;
+    border-top: 1px solid var(--ha-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.76rem;
+    color: var(--ha-text-muted);
+    white-space: nowrap;
+    box-sizing: border-box;
+}
+
+.ha-collapse-hint-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: var(--ha-radius-btn);
+    border: 1px solid var(--ha-border);
+    background: var(--ha-bg-subpanel);
+    color: var(--ha-text-muted);
+    font-size: 0.82rem;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    box-sizing: border-box;
+}
+
+.ha-collapse-hint-btn:hover {
+    background: var(--ha-primary-tint);
+    color: var(--ha-text-strong);
+}
+
+/* --- Fő tartalmi felület (igazodik a rögzített fejléchez és oldalsávhoz) --- */
+#ha-main-workspace {
+    margin-left: var(--ha-sidebar-width);
+    width: calc(100% - var(--ha-sidebar-width));
+    min-width: 0;
+    padding: 18px 22px 32px 22px;
+    box-sizing: border-box;
+    transition:
+        margin-left 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+        width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+body.ha-sidebar-collapsed #ha-main-workspace {
+    margin-left: 0 !important;
+    width: 100% !important;
+}
+
+#ha-main-workspace .container,
+#ha-main-workspace > div,
+#ha-main-workspace > section {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    box-sizing: border-box;
+}
+
+/* --- Kártyák, Gombok, Jelvények és Beviteli Mezők --- */
+.card {
+    background: var(--ha-bg-card) !important;
+    border: 1px solid var(--ha-border) !important;
+    border-radius: var(--ha-radius-card) !important;
+    box-shadow: var(--ha-card-shadow) !important;
+    position: relative;
+}
+
+/* High-Tech HUD sarokkiemelések a kártyákon */
+html[data-skin="hightech"] .card {
+    background-image:
+        linear-gradient(to right, #00f0ff 2px, transparent 2px),
+        linear-gradient(to bottom, #00f0ff 2px, transparent 2px),
+        linear-gradient(to left, #00f0ff 2px, transparent 2px),
+        linear-gradient(to top, #00f0ff 2px, transparent 2px) !important;
+    background-position: 0 0, 0 0, 100% 100%, 100% 100% !important;
+    background-size: 12px 12px !important;
+    background-repeat: no-repeat !important;
+}
+
+.card h2, .card h3 {
+    color: var(--ha-text-strong);
+    font-weight: 500;
+}
+
+html[data-skin="hightech"] .card h2,
+html[data-skin="hightech"] .card h3 {
+    letter-spacing: 0.03em;
+}
+
+.btn {
+    background-color: var(--ha-primary) !important;
+    color: #ffffff !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--ha-radius-btn) !important;
+    font-weight: 500 !important;
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+html[data-skin="hightech"] .btn:not(.btn-secondary) {
+    color: #030712 !important;
+    font-weight: 700 !important;
+    box-shadow: 0 0 12px rgba(0, 216, 255, 0.4);
+}
+
+.btn:hover {
+    background-color: var(--ha-primary-light) !important;
+}
+
+.btn.btn-secondary {
+    background-color: var(--ha-bg-subpanel) !important;
+    color: var(--ha-text) !important;
+    border: 1px solid var(--ha-border) !important;
+    box-shadow: none !important;
+}
+
+.btn.btn-secondary:hover {
+    background-color: var(--ha-primary-tint) !important;
+    color: var(--ha-text-strong) !important;
+}
+
+.badge {
+    background: var(--ha-bg-subpanel);
+    border: 1px solid var(--ha-border);
+    border-radius: var(--ha-radius-badge) !important;
+    color: var(--ha-text);
+}
+
+.badge.badge-central {
+    background: var(--ha-primary-tint) !important;
+    border-color: var(--ha-primary) !important;
+    color: var(--ha-primary-light) !important;
+}
+
+input[type="text"],
+input[type="number"],
+input[type="password"],
+input[type="url"],
+select,
+textarea {
+    background-color: var(--ha-bg-input) !important;
+    color: var(--ha-text) !important;
+    border: 1px solid var(--ha-border-strong) !important;
+    border-radius: var(--ha-radius-btn) !important;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+    outline: none !important;
+    border-color: var(--ha-primary) !important;
+    box-shadow: 0 0 0 2px var(--ha-primary-tint) !important;
+}
+
+table thead th {
+    color: var(--ha-text-muted) !important;
+    font-weight: 500;
+}
+
+table tbody tr:hover {
+    background: var(--ha-bg-subpanel);
+}
+
+/* Szögletes skin esetén minden inline lekerekítés lenullázása */
+html[data-skin="sharp"] * {
+    border-radius: 0px !important;
+}
+
+/* ==========================================================================
+   LIGHT SKIN — Sötét al-kártyák, fül-sávok és helyiség-panelek világosítása
+   (A hibanapló és terminál szándékosan sötét marad a színes logok miatt)
+   ========================================================================== */
+html[data-skin="light"] [style*="rgba(15,23,42" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="rgba(15, 23, 42" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="rgba(2,6,23" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="rgba(2, 6, 23" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="rgba(30,41,59" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="rgba(30, 41, 59" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="rgba(17,24,39" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="rgba(17, 24, 39" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="#0f172a" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="#1e293b" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="#111827" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="#0b1120" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="#020617" i]:not(pre):not([id*="log" i]):not([id*="term" i]),
+html[data-skin="light"] [style*="#090d16" i]:not(pre):not([id*="log" i]):not([id*="term" i]) {
+    background: #f1f5f9 !important;
+    background-color: #f1f5f9 !important;
+    color: #0f172a !important;
+    border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+/* 2. szintű fül-sávok (Beállítások + Rendszerbeállítások) */
+html[data-skin="light"] .sub-tabs,
+html[data-skin="light"] .subtabs,
+html[data-skin="light"] .settings-subtabs,
+html[data-skin="light"] .sys-tabs,
+html[data-skin="light"] .system-tabs,
+html[data-skin="light"] .sub-nav,
+html[data-skin="light"] .tab-strip,
+html[data-skin="light"] .inner-tabs {
+    background: #e2e8f0 !important;
+    background-color: #e2e8f0 !important;
+    border: 1px solid rgba(15, 23, 42, 0.12) !important;
+}
+
+html[data-skin="light"] .sub-tab-btn,
+html[data-skin="light"] .subtab-btn,
+html[data-skin="light"] .sys-tab-btn,
+html[data-skin="light"] .system-tab-btn,
+html[data-skin="light"] .sub-tabs > button:not(.btn),
+html[data-skin="light"] .subtabs > button:not(.btn),
+html[data-skin="light"] .settings-subtabs > button:not(.btn),
+html[data-skin="light"] .sys-tabs > button:not(.btn),
+html[data-skin="light"] .system-tabs > button:not(.btn) {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #334155 !important;
+    border: 1px solid rgba(15, 23, 42, 0.14) !important;
+}
+
+html[data-skin="light"] .sub-tab-btn:hover,
+html[data-skin="light"] .subtab-btn:hover,
+html[data-skin="light"] .sys-tab-btn:hover,
+html[data-skin="light"] .system-tab-btn:hover,
+html[data-skin="light"] .sub-tabs > button:not(.btn):hover,
+html[data-skin="light"] .sys-tabs > button:not(.btn):hover {
+    background: #f8fafc !important;
+    color: #0f172a !important;
+}
+
+html[data-skin="light"] .sub-tab-btn.active,
+html[data-skin="light"] .subtab-btn.active,
+html[data-skin="light"] .sys-tab-btn.active,
+html[data-skin="light"] .system-tab-btn.active,
+html[data-skin="light"] .sub-tabs > button.active,
+html[data-skin="light"] .subtabs > button.active,
+html[data-skin="light"] .settings-subtabs > button.active,
+html[data-skin="light"] .sys-tabs > button.active,
+html[data-skin="light"] .system-tabs > button.active {
+    background: #e0f2fe !important;
+    background-color: #e0f2fe !important;
+    color: #0369a1 !important;
+    border-color: #0284c7 !important;
+    font-weight: 600 !important;
+}
+
+/* Helyiségek kártyái a Beállítások -> Épület & Helyiségek fülön */
+html[data-skin="light"] .room-card,
+html[data-skin="light"] .room-box,
+html[data-skin="light"] .room-block,
+html[data-skin="light"] .room-panel,
+html[data-skin="light"] .room-item {
+    background: #f1f5f9 !important;
+    background-color: #f1f5f9 !important;
+    color: #0f172a !important;
+    border: 1px solid rgba(15, 23, 42, 0.15) !important;
+}
+
+html[data-skin="light"] .room-card h3,
+html[data-skin="light"] .room-card h4,
+html[data-skin="light"] .room-box h3,
+html[data-skin="light"] .room-box h4,
+html[data-skin="light"] .room-header,
+html[data-skin="light"] .room-title {
+    color: #0f172a !important;
+}
+
+html[data-skin="light"] .room-card .muted,
+html[data-skin="light"] .room-box .muted,
+html[data-skin="light"] .room-meta,
+html[data-skin="light"] .room-subtitle {
+    color: #475569 !important;
+}
+
+html[data-skin="light"] #dash-status-indicator {
+    background: #f1f5f9 !important;
+}
+
+@media (max-width: 900px) {
+    #ha-sidebar {
+        box-shadow: 4px 0 20px rgba(0, 0, 0, 0.45);
+    }
+    #ha-main-workspace {
+        margin-left: 0 !important;
+        width: 100% !important;
+        padding: 14px 12px 24px 12px;
+    }
+}

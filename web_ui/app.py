@@ -1,0 +1,642 @@
+import sqlite3
+import os
+import json
+import subprocess
+from datetime import datetime
+from typing import Optional, List, Dict, Any
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+from web_ui.db_migrator import sync_database
+from web_ui.logger import sys_logger, LOG_PATH
+
+app = FastAPI(title="Energy Analyzer API")
+
+from web_ui.ha_routes import router as ha_router
+app.include_router(ha_router)
+
+from web_ui.settings_edit_routes import router as settings_edit_router
+app.include_router(settings_edit_router)
+
+from web_ui.dashboard import router as dashboard_router
+app.include_router(dashboard_router)
+
+from web_ui.hvac_params_routes import router as hvac_params_router
+app.include_router(hvac_params_router)
+
+from web_ui import entity_grouping_routes, telemetry_routes
+
+app.include_router(entity_grouping_routes.router)
+app.include_router(telemetry_routes.router)
+
+from web_ui.dashboard import analysis_routes, roi_routes, charts_routes, pdf_report_routes
+app.include_router(analysis_routes.router, prefix="/api", tags=["Analysis"])
+app.include_router(roi_routes.router, prefix="/api", tags=["ROI"])
+app.include_router(charts_routes.router, prefix="/api", tags=["Charts"])
+app.include_router(pdf_report_routes.router, prefix="/api", tags=["Reports"])
+
+from core_engine.background_sampler import start_background_sampler, stop_background_sampler
+
+
+@app.on_event("startup")
+def _on_startup_sampler() -> None:
+    start_background_sampler()
+
+
+@app.on_event("shutdown")
+def _on_shutdown_sampler() -> None:
+    stop_background_sampler()
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.path.join(BASE_DIR, "data", "energy_analytics.db")
+BACKUP_DIR = os.path.join(BASE_DIR, "data", "backups")
+SCHEMA_PATH = os.path.join(BASE_DIR, "data", "schema.json")
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    sys_logger.error(f"API Hiba ({request.method} {request.url.path}): {exc}", exc_info=True)
+    return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+try:
+    sync_database(DB_PATH, SCHEMA_PATH)
+except Exception as e:
+    sys_logger.critical(f"Indulási adatbázis-szinkronizációs hiba: {e}", exc_info=True)
+    raise
+
+def get_db():
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA foreign_keys=ON;")
+    return conn
+
+def recalc_total_window_area(conn):
+    total_win = conn.execute("""
+        SELECT COALESCE(SUM(ro.quantity * wt.area_m2), 0)
+        FROM room_openings ro
+        JOIN window_types wt ON ro.window_type_id = wt.id
+    """).fetchone()[0]
+    conn.execute("UPDATE building_settings SET window_total_area_m2 = ? WHERE id = 1", (round(total_win, 2),))
+
+# --- Modellek ---
+class BuildingSettingsModel(BaseModel):
+    address: str
+    total_area_m2: float
+    ceiling_height_m: Optional[float] = 2.7
+
+class BuildingEnvelopeModel(BaseModel):
+    wall_material: str
+    wall_thickness_cm: float
+    facade_insulation_type: str
+    facade_insulation_cm: float
+    slab_type: str
+    slab_insulation_type: str
+    slab_insulation_cm: float
+    plinth_insulation_cm: float
+    floor_insulation_cm: float
+
+class WindowTypeCreateModel(BaseModel):
+    name: str
+    opening_type: str
+    frame_material: str
+    glazing_layers: int
+    gas_lowe: str
+    width_cm: Optional[float] = 0
+    height_cm: Optional[float] = 0
+    area_m2: float
+
+class HeatEmitterCreateModel(BaseModel):
+    name: str
+    category: str
+    size_text: Optional[str] = ""
+    sub_type: Optional[str] = ""
+    material: Optional[str] = ""
+    power_kw: float
+
+class HeatGeneratorCreateModel(BaseModel):
+    name: str
+    category: str
+    scope: str = "room"
+    size_text: Optional[str] = ""
+    sub_type: Optional[str] = ""
+    power_kw: float
+    scop: Optional[float] = 0
+    efficiency_pct: Optional[float] = 0
+
+class HvacComponentCreateModel(BaseModel):
+    name: str
+    category: str
+    volume_l: Optional[float] = 0
+    power_kw: Optional[float] = 0
+    power_w: Optional[float] = 0
+    circuits_count: Optional[int] = 0
+    flow_rate_lpm: Optional[float] = 0
+    circuits: Optional[List[Dict[str, Any]]] = []
+    attached_to: Optional[str] = ""
+    specs_text: Optional[str] = ""
+
+class SolarSettingsModel(BaseModel):
+    pv_kwp: float
+    pv_tilt_deg: float
+    pv_strings: int
+    inverter_kw: float
+    inverter_phases: int
+    inverter_type: str
+    battery_kwh: float
+    battery_voltage_type: str
+    battery_soc_min: float
+    battery_soh: float
+
+class RoomCreateModel(BaseModel):
+    name: str
+    area_m2: float = 0
+
+class RoomOpeningAssignModel(BaseModel):
+    room_id: int
+    window_type_id: int
+    quantity: int = 1
+    note: Optional[str] = ""
+
+class RoomEmitterAssignModel(BaseModel):
+    room_id: int
+    emitter_id: int
+    quantity: int = 1
+    note: Optional[str] = ""
+
+class RoomGeneratorAssignModel(BaseModel):
+    room_id: int
+    generator_id: int
+    quantity: int = 1
+    note: Optional[str] = ""
+
+class TerminalCommandModel(BaseModel):
+    command: str
+
+class TestLogModel(BaseModel):
+    level: str = "ERROR"
+    message: str = "Teszt hibaüzenet a WebUI-ból"
+
+@app.get("/")
+def serve_index():
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+# --- Épület alapok ---
+@app.get("/api/settings/building")
+def get_building_settings():
+    conn = get_db()
+    row = conn.execute("SELECT * FROM building_settings WHERE id = 1").fetchone()
+    conn.close()
+    return dict(row)
+
+@app.post("/api/settings/building")
+def save_building_settings(data: BuildingSettingsModel):
+    conn = get_db()
+    conn.execute(
+        "UPDATE building_settings SET address = ?, total_area_m2 = ?, ceiling_height_m = ? WHERE id = 1",
+        (data.address, data.total_area_m2, data.ceiling_height_m),
+    )
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+@app.post("/api/settings/envelope")
+def save_building_envelope(data: BuildingEnvelopeModel):
+    conn = get_db()
+    conn.execute(
+        """
+        UPDATE building_settings SET
+            wall_material = ?, wall_thickness_cm = ?,
+            facade_insulation_type = ?, facade_insulation_cm = ?,
+            slab_type = ?, slab_insulation_type = ?, slab_insulation_cm = ?,
+            plinth_insulation_cm = ?, floor_insulation_cm = ?
+        WHERE id = 1
+        """,
+        (
+            data.wall_material, data.wall_thickness_cm,
+            data.facade_insulation_type, data.facade_insulation_cm,
+            data.slab_type, data.slab_insulation_type, data.slab_insulation_cm,
+            data.plinth_insulation_cm, data.floor_insulation_cm
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+# --- Nyílászáró típusok ---
+@app.get("/api/settings/window-types")
+def get_window_types():
+    conn = get_db()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM window_types ORDER BY id").fetchall()]
+    conn.close()
+    return rows
+
+@app.post("/api/settings/window-types")
+def add_window_type(wt: WindowTypeCreateModel):
+    if not wt.name.strip():
+        raise HTTPException(status_code=400, detail="A nyílászáró neve kötelező")
+    conn = get_db()
+    cur = conn.execute(
+        """INSERT INTO window_types 
+           (name, opening_type, frame_material, glazing_layers, gas_lowe, width_cm, height_cm, area_m2)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (wt.name.strip(), wt.opening_type, wt.frame_material, wt.glazing_layers,
+         wt.gas_lowe, wt.width_cm, wt.height_cm, wt.area_m2),
+    )
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return {"id": new_id, "status": "ok"}
+
+@app.delete("/api/settings/window-types/{wt_id}")
+def delete_window_type(wt_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM window_types WHERE id = ?", (wt_id,))
+    recalc_total_window_area(conn)
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+# --- HŐLEADÓK ---
+@app.get("/api/settings/heat-emitters")
+def get_heat_emitters():
+    conn = get_db()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM heat_emitters ORDER BY id").fetchall()]
+    conn.close()
+    return rows
+
+@app.post("/api/settings/heat-emitters")
+def add_heat_emitter(em: HeatEmitterCreateModel):
+    if not em.name.strip():
+        raise HTTPException(status_code=400, detail="A hőleadó neve kötelező")
+    conn = get_db()
+    cur = conn.execute(
+        """INSERT INTO heat_emitters (name, category, size_text, sub_type, material, power_kw)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (em.name.strip(), em.category, em.size_text, em.sub_type, em.material, em.power_kw),
+    )
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return {"id": new_id, "status": "ok"}
+
+@app.delete("/api/settings/heat-emitters/{em_id}")
+def delete_heat_emitter(em_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM heat_emitters WHERE id = ?", (em_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+# --- HŐTERMELŐK ---
+@app.get("/api/settings/heat-generators")
+def get_heat_generators():
+    conn = get_db()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM heat_generators ORDER BY id").fetchall()]
+    conn.close()
+    return rows
+
+@app.post("/api/settings/heat-generators")
+def add_heat_generator(gen: HeatGeneratorCreateModel):
+    if not gen.name.strip():
+        raise HTTPException(status_code=400, detail="A hőtermelő neve kötelező")
+    conn = get_db()
+    cur = conn.execute(
+        """INSERT INTO heat_generators (name, category, scope, size_text, sub_type, power_kw, scop, efficiency_pct)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (gen.name.strip(), gen.category, gen.scope, gen.size_text, gen.sub_type,
+         gen.power_kw, gen.scop, gen.efficiency_pct),
+    )
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return {"id": new_id, "status": "ok"}
+
+@app.delete("/api/settings/heat-generators/{gen_id}")
+def delete_heat_generator(gen_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM heat_generators WHERE id = ?", (gen_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+# --- EGYÉB HVAC KOMPONENSEK (Puffer, Osztó-gyűjtő, Hőcserélő, Szivattyúk...) ---
+@app.get("/api/settings/hvac-components")
+def get_hvac_components():
+    conn = get_db()
+    rows = []
+    for r in conn.execute("SELECT * FROM hvac_components ORDER BY id").fetchall():
+        d = dict(r)
+        try:
+            d["circuits"] = json.loads(d.get("circuits_json") or "[]")
+        except Exception:
+            d["circuits"] = []
+        rows.append(d)
+    conn.close()
+    return rows
+
+@app.post("/api/settings/hvac-components")
+def add_hvac_component(comp: HvacComponentCreateModel):
+    if not comp.name.strip():
+        raise HTTPException(status_code=400, detail="A HVAC komponens neve kötelező")
+    circuits_str = json.dumps(comp.circuits or [], ensure_ascii=False)
+    conn = get_db()
+    cur = conn.execute(
+        """INSERT INTO hvac_components
+           (name, category, volume_l, power_kw, power_w, circuits_count, flow_rate_lpm, circuits_json, attached_to, specs_text)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            comp.name.strip(), comp.category, comp.volume_l, comp.power_kw, comp.power_w,
+            comp.circuits_count, comp.flow_rate_lpm, circuits_str, comp.attached_to, comp.specs_text
+        ),
+    )
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return {"id": new_id, "status": "ok"}
+
+@app.delete("/api/settings/hvac-components/{comp_id}")
+def delete_hvac_component(comp_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM hvac_components WHERE id = ?", (comp_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+# --- Napenergia ---
+@app.get("/api/settings/solar")
+def get_solar_settings():
+    conn = get_db()
+    row = conn.execute("SELECT * FROM solar_settings WHERE id = 1").fetchone()
+    conn.close()
+    return dict(row)
+
+@app.post("/api/settings/solar")
+def save_solar_settings(data: SolarSettingsModel):
+    conn = get_db()
+    conn.execute(
+        """
+        UPDATE solar_settings SET
+            pv_kwp = ?, pv_tilt_deg = ?, pv_strings = ?,
+            inverter_kw = ?, inverter_phases = ?, inverter_type = ?,
+            battery_kwh = ?, battery_voltage_type = ?,
+            battery_soc_min = ?, battery_soh = ?
+        WHERE id = 1
+        """,
+        (
+            data.pv_kwp, data.pv_tilt_deg, data.pv_strings,
+            data.inverter_kw, data.inverter_phases, data.inverter_type,
+            data.battery_kwh, data.battery_voltage_type,
+            data.battery_soc_min, data.battery_soh
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+# --- Helyiségek ---
+@app.get("/api/settings/rooms")
+def get_rooms_full():
+    conn = get_db()
+    rooms = [dict(r) for r in conn.execute("SELECT * FROM rooms ORDER BY id").fetchall()]
+    openings = [dict(o) for o in conn.execute("""
+        SELECT ro.id, ro.room_id, ro.window_type_id, ro.quantity, ro.note,
+               wt.name AS wt_name, wt.opening_type, wt.frame_material,
+               wt.glazing_layers, wt.width_cm, wt.height_cm, wt.area_m2
+        FROM room_openings ro
+        JOIN window_types wt ON ro.window_type_id = wt.id
+        ORDER BY ro.id
+    """).fetchall()]
+    emitters = [dict(e) for e in conn.execute("""
+        SELECT re.id, re.room_id, re.emitter_id, re.quantity, re.note,
+               he.name AS em_name, he.category, he.size_text, he.sub_type,
+               he.material, he.power_kw
+        FROM room_emitters re
+        JOIN heat_emitters he ON re.emitter_id = he.id
+        ORDER BY re.id
+    """).fetchall()]
+    generators = [dict(g) for g in conn.execute("""
+        SELECT rg.id, rg.room_id, rg.generator_id, rg.quantity, rg.note,
+               hg.name AS gen_name, hg.category, hg.size_text, hg.sub_type,
+               hg.power_kw, hg.scop, hg.efficiency_pct
+        FROM room_generators rg
+        JOIN heat_generators hg ON rg.generator_id = hg.id
+        ORDER BY rg.id
+    """).fetchall()]
+    conn.close()
+
+    for room in rooms:
+        room["openings"] = [o for o in openings if o["room_id"] == room["id"]]
+        room["emitters"] = [e for e in emitters if e["room_id"] == room["id"]]
+        room["generators"] = [g for g in generators if g["room_id"] == room["id"]]
+    return rooms
+
+@app.post("/api/settings/rooms")
+def add_room(room: RoomCreateModel):
+    if not room.name.strip():
+        raise HTTPException(status_code=400, detail="A helyiség neve kötelező")
+    conn = get_db()
+    cur = conn.execute("INSERT INTO rooms (name, area_m2) VALUES (?, ?)", (room.name.strip(), room.area_m2))
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return {"id": new_id, "status": "ok"}
+
+@app.delete("/api/settings/rooms/{room_id}")
+def delete_room(room_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
+    recalc_total_window_area(conn)
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+@app.post("/api/settings/openings")
+def assign_room_opening(op: RoomOpeningAssignModel):
+    conn = get_db()
+    wt = conn.execute("SELECT opening_type FROM window_types WHERE id = ?", (op.window_type_id,)).fetchone()
+    if not wt:
+        conn.close()
+        raise HTTPException(status_code=404, detail="A kiválasztott nyílászáró típus nem található")
+
+    cur = conn.execute(
+        "INSERT INTO room_openings (room_id, window_type_id, quantity, note, opening_type) VALUES (?, ?, ?, ?, ?)",
+        (op.room_id, op.window_type_id, max(1, op.quantity), op.note, wt["opening_type"]),
+    )
+    recalc_total_window_area(conn)
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return {"id": new_id, "status": "ok"}
+
+@app.delete("/api/settings/openings/{opening_id}")
+def delete_opening(opening_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM room_openings WHERE id = ?", (opening_id,))
+    recalc_total_window_area(conn)
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+@app.post("/api/settings/room-emitters")
+def assign_room_emitter(em: RoomEmitterAssignModel):
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO room_emitters (room_id, emitter_id, quantity, note) VALUES (?, ?, ?, ?)",
+        (em.room_id, em.emitter_id, max(1, em.quantity), em.note),
+    )
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return {"id": new_id, "status": "ok"}
+
+@app.delete("/api/settings/room-emitters/{re_id}")
+def delete_room_emitter(re_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM room_emitters WHERE id = ?", (re_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+@app.post("/api/settings/room-generators")
+def assign_room_generator(gen: RoomGeneratorAssignModel):
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO room_generators (room_id, generator_id, quantity, note) VALUES (?, ?, ?, ?)",
+        (gen.room_id, gen.generator_id, max(1, gen.quantity), gen.note),
+    )
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return {"id": new_id, "status": "ok"}
+
+@app.delete("/api/settings/room-generators/{rg_id}")
+def delete_room_generator(rg_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM room_generators WHERE id = ?", (rg_id,))
+    conn.commit()
+    conn.close()
+    return {"status": "ok"}
+
+# --- SYSTEM SETTINGS API-K ---
+@app.get("/api/system/db-info")
+def get_db_info():
+    conn = get_db()
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()]
+    stats = []
+    for t in tables:
+        cnt = conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+        stats.append({"table": t, "rows": cnt})
+    conn.close()
+
+    size_kb = round(os.path.getsize(DB_PATH) / 1024, 1) if os.path.exists(DB_PATH) else 0
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    backups = sorted(os.listdir(BACKUP_DIR), reverse=True)
+    return {"db_path": DB_PATH, "size_kb": size_kb, "tables": stats, "backups": backups}
+
+@app.post("/api/system/db-sync")
+def force_db_sync():
+    try:
+        sync_database(DB_PATH, SCHEMA_PATH)
+        return {"status": "ok", "message": "Séma sikeresen szinkronizálva."}
+    except Exception as e:
+        sys_logger.error(f"Kézi DB szinkronizációs hiba: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/system/db-backup")
+def create_db_backup():
+    try:
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_file = os.path.join(BACKUP_DIR, f"energy_analytics_{ts}.db")
+        src = sqlite3.connect(DB_PATH)
+        dst = sqlite3.connect(backup_file)
+        with dst:
+            src.backup(dst)
+        dst.close()
+        src.close()
+        return {"status": "ok", "file": os.path.basename(backup_file)}
+    except Exception as e:
+        sys_logger.error(f"Adatbázis mentési (backup) hiba: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/system/db-vacuum")
+def vacuum_db():
+    try:
+        conn = get_db()
+        conn.execute("VACUUM;")
+        conn.close()
+        return {"status": "ok"}
+    except Exception as e:
+        sys_logger.error(f"SQLite VACUUM hiba: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/system/db-reset")
+def reset_db():
+    try:
+        create_db_backup()
+        for suffix in ["", "-wal", "-shm"]:
+            p = DB_PATH + suffix
+            if os.path.exists(p):
+                os.remove(p)
+        sync_database(DB_PATH, SCHEMA_PATH)
+        sys_logger.warning("Az adatbázis teljes visszaállítása (reset) megtörtént a felhasználó által.")
+        return {"status": "ok"}
+    except Exception as e:
+        sys_logger.critical(f"Adatbázis reset hiba: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/system/terminal")
+def run_terminal_command(cmd: TerminalCommandModel):
+    command = cmd.command.strip()
+    if not command:
+        return {"returncode": 0, "stdout": "", "stderr": ""}
+    try:
+        proc = subprocess.run(
+            command, shell=True, cwd=BASE_DIR, capture_output=True, text=True,
+            timeout=30, encoding="utf-8", errors="replace"
+        )
+        if proc.returncode != 0:
+            sys_logger.warning(f"Terminál parancs hibakóddal ({proc.returncode}) tért vissza: '{command}' -> {proc.stderr.strip()}")
+        return {"returncode": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr}
+    except subprocess.TimeoutExpired:
+        sys_logger.error(f"Terminál parancs időtúllépés (30 mp): {command}")
+        return {"returncode": -1, "stdout": "", "stderr": "Időtúllépés (30 másodperc)."}
+    except Exception as e:
+        sys_logger.error(f"Terminál futtatási hiba: {e}", exc_info=True)
+        return {"returncode": -1, "stdout": "", "stderr": str(e)}
+
+@app.get("/api/system/logs")
+def get_system_logs(lines: int = 200):
+    if not os.path.exists(LOG_PATH):
+        return {"content": "", "size_kb": 0}
+    with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
+        all_lines = f.readlines()
+    tail = "".join(all_lines[-lines:])
+    size_kb = round(os.path.getsize(LOG_PATH) / 1024, 1)
+    return {"content": tail, "size_kb": size_kb}
+
+@app.delete("/api/system/logs")
+def clear_system_logs():
+    if os.path.exists(LOG_PATH):
+        with open(LOG_PATH, "w", encoding="utf-8") as f:
+            f.write("")
+    return {"status": "ok"}
+
+@app.post("/api/system/logs/test")
+def write_test_log(item: TestLogModel):
+    lvl = item.level.upper()
+    if lvl == "CRITICAL":
+        sys_logger.critical(item.message)
+    elif lvl == "WARNING":
+        sys_logger.warning(item.message)
+    else:
+        sys_logger.error(item.message)
+    return {"status": "ok"}
+
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+def favicon():
+    return FileResponse(os.path.join(STATIC_DIR, "favicon.ico"))
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
