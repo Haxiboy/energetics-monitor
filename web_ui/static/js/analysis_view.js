@@ -263,30 +263,30 @@ window.AnalysisViewModule = (() => {
                 <div style="background:var(--ha-bg-subpanel); border:1px solid var(--ha-border); border-radius:8px; padding:9px;">
                     <div style="font-size:0.74rem; color:var(--muted);">Átlag kinti / benti hőm.</div>
                     <div style="font-size:1.02rem; font-weight:700; margin-top:2px;">
-                        ${avg.outdoor_temp !== null ? avg.outdoor_temp + " °C" : "—"} / ${avg.indoor_temp !== null ? avg.indoor_temp + " °C" : "—"}
+                        ${avg.outdoor_temp !== null && avg.outdoor_temp !== undefined ? avg.outdoor_temp + " °C" : "—"} / ${avg.indoor_temp !== null && avg.indoor_temp !== undefined ? avg.indoor_temp + " °C" : "—"}
                     </div>
                     <div style="font-size:0.72rem; color:var(--muted);">Kinti min/max: ${avg.min_outdoor_temp ?? "—"} / ${avg.max_outdoor_temp ?? "—"} °C</div>
                 </div>
                 <div style="background:var(--ha-bg-subpanel); border:1px solid var(--ha-border); border-radius:8px; padding:9px;">
                     <div style="font-size:0.74rem; color:var(--muted);">Átlag puffer / előremenő</div>
                     <div style="font-size:1.02rem; font-weight:700; margin-top:2px;">
-                        ${avg.buffer_temp !== null ? avg.buffer_temp + " °C" : "—"} / ${avg.supply_temp !== null ? avg.supply_temp + " °C" : "—"}
+                        ${avg.buffer_temp !== null && avg.buffer_temp !== undefined ? avg.buffer_temp + " °C" : "—"} / ${avg.supply_temp !== null && avg.supply_temp !== undefined ? avg.supply_temp + " °C" : "—"}
                     </div>
-                    <div style="font-size:0.72rem; color:var(--muted);">Aktív fűtési ΔT: ${avg.active_water_dt !== null ? avg.active_water_dt + " K" : "—"}</div>
+                    <div style="font-size:0.72rem; color:var(--muted);">Aktív fűtési ΔT: ${avg.active_water_dt !== null && avg.active_water_dt !== undefined ? avg.active_water_dt + " K" : "—"}</div>
                 </div>
                 <div style="background:var(--ha-bg-subpanel); border:1px solid var(--ha-border); border-radius:8px; padding:9px;">
                     <div style="font-size:0.74rem; color:var(--muted);">Halmozott hőveszteség / fűtés</div>
                     <div style="font-size:1.02rem; font-weight:700; margin-top:2px;">
                         ${fmtNum(cum.heat_loss_kwh, 1, " kWh")} / ${fmtNum(cum.heating_delivered_kwh, 1, " kWh")}
                     </div>
-                    <div style="font-size:0.72rem; color:var(--muted);">Átlag veszteség: ${avg.building_loss_kw !== null ? avg.building_loss_kw + " kW" : "—"}</div>
+                    <div style="font-size:0.72rem; color:var(--muted);">Átlag veszteség: ${avg.building_loss_kw !== null && avg.building_loss_kw !== undefined ? avg.building_loss_kw + " kW" : "—"}</div>
                 </div>
                 <div style="background:var(--ha-bg-subpanel); border:1px solid var(--ha-border); border-radius:8px; padding:9px;">
                     <div style="font-size:0.74rem; color:var(--muted);">Halmozott PV / Hálózat vételezés</div>
                     <div style="font-size:1.02rem; font-weight:700; margin-top:2px;">
                         ${fmtNum(cum.pv_generated_kwh, 1, " kWh")} / ${fmtNum(cum.grid_import_kwh, 1, " kWh")}
                     </div>
-                    <div style="font-size:0.72rem; color:var(--muted);">Átlag akku SoC: ${avg.battery_soc !== null ? avg.battery_soc + "%" : "—"}</div>
+                    <div style="font-size:0.72rem; color:var(--muted);">Átlag akku SoC: ${avg.battery_soc !== null && avg.battery_soc !== undefined ? avg.battery_soc + "%" : "—"}</div>
                 </div>
             </div>
             <div style="font-size:0.78rem; color:var(--muted);">
@@ -295,31 +295,37 @@ window.AnalysisViewModule = (() => {
         `;
     }
 
-    const bdTbody = document.getElementById("an-system-breakdown-tbody");
-       if (bdTbody) {
-           const rows = econ.system_breakdown || [];
-           bdTbody.innerHTML = rows.map((it) => `
-               <tr style="border-bottom:1px solid rgba(148,163,184,0.15);">
-                   <td style="padding:7px; font-weight:600;">${esc(it.name)}</td>
-                   <td style="padding:7px; font-weight:700;">${fmtNum(it.share_pct, 1, "%")}</td>
-                   <td style="padding:7px;">${Math.round(it.heat_kwh || 0).toLocaleString("hu-HU")} kWh/év</td>
-                   <td style="padding:7px; color:var(--muted);">${esc(it.input_detail)}</td>
-                   <td style="padding:7px;">${Math.round(it.primary_kwh || 0).toLocaleString("hu-HU")} kWh</td>
-                   <td style="padding:7px;">${fmtNum(it.unit_price_ft_kwh, 1, " Ft/kWh")}</td>
-                   <td style="padding:7px; font-weight:700;">${fmtFt(it.annual_cost_ft)}</td>
-               </tr>
-           `).join("") + `
-               <tr style="background:rgba(148,163,184,0.1); font-weight:700;">
-                   <td style="padding:7px;">ÖSSZESEN (Fűtés)</td>
-                   <td style="padding:7px;">100%</td>
-                   <td style="padding:7px;">${Math.round(rat.annual_net_heat_kwh || 0).toLocaleString("hu-HU")} kWh/év</td>
-                   <td style="padding:7px;">PV fedezet: ${Math.round(econ.pv_used_heating_elec_kwh || 0).toLocaleString("hu-HU")} kWh vill.</td>
-                   <td style="padding:7px;">${Math.round(econ.heating_primary_kwh || 0).toLocaleString("hu-HU")} kWh</td>
-                   <td style="padding:7px;">${fmtNum(econ.blended_ft_per_kwh, 1, " Ft/kWh")}</td>
-                   <td style="padding:7px;">${fmtFt(econ.annual_heating_cost_ft)}</td>
-               </tr>
-           `;
-       }
+    function renderSystemBreakdown(econ, rat) {
+        const bdTbody = document.getElementById("an-system-breakdown-tbody");
+        if (!bdTbody) return;
+
+        const rows = (econ && econ.system_breakdown) || [];
+        const totalHeatKwh = Math.round(Number((rat && rat.annual_net_heat_kwh) || 0)).toLocaleString("hu-HU");
+        const pvUsedKwh = Math.round(Number((econ && econ.pv_used_heating_elec_kwh) || 0)).toLocaleString("hu-HU");
+        const heatingPrimaryKwh = Math.round(Number((econ && econ.heating_primary_kwh) || 0)).toLocaleString("hu-HU");
+
+        bdTbody.innerHTML = rows.map((it) => `
+            <tr style="border-bottom:1px solid rgba(148,163,184,0.15);">
+                <td style="padding:7px; font-weight:600;">${esc(it.name)}</td>
+                <td style="padding:7px; font-weight:700;">${fmtNum(it.share_pct, 1, "%")}</td>
+                <td style="padding:7px;">${Math.round(it.heat_kwh || 0).toLocaleString("hu-HU")} kWh/év</td>
+                <td style="padding:7px; color:var(--muted);">${esc(it.input_detail)}</td>
+                <td style="padding:7px;">${Math.round(it.primary_kwh || 0).toLocaleString("hu-HU")} kWh</td>
+                <td style="padding:7px;">${fmtNum(it.unit_price_ft_kwh, 1, " Ft/kWh")}</td>
+                <td style="padding:7px; font-weight:700;">${fmtFt(it.annual_cost_ft)}</td>
+            </tr>
+        `).join("") + `
+            <tr style="background:rgba(148,163,184,0.1); font-weight:700;">
+                <td style="padding:7px;">ÖSSZESEN (Fűtés)</td>
+                <td style="padding:7px;">100%</td>
+                <td style="padding:7px;">${totalHeatKwh} kWh/év</td>
+                <td style="padding:7px;">PV fedezet: ${pvUsedKwh} kWh vill.</td>
+                <td style="padding:7px;">${heatingPrimaryKwh} kWh</td>
+                <td style="padding:7px;">${fmtNum(econ && econ.blended_ft_per_kwh, 1, " Ft/kWh")}</td>
+                <td style="padding:7px;">${fmtFt(econ && econ.annual_heating_cost_ft)}</td>
+            </tr>
+        `;
+    }
 
     function renderEnvelopeAudit(rows) {
         const tbody = document.getElementById("an-envelope-tbody");
@@ -592,6 +598,7 @@ window.AnalysisViewModule = (() => {
 
             renderRatingScale(rat);
             renderSamplingSummary(smp);
+            renderSystemBreakdown(econ, rat);
             renderEnvelopeAudit(d.envelope_audit || []);
             renderRoomRanking(d.room_ranking || []);
             renderRecommendations(d.recommendations || []);
