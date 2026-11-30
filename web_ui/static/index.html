@@ -972,6 +972,11 @@
             body: JSON.stringify({ command: cmd })
         });
         const data = await res.json();
+        if (!res.ok) {
+            out.innerHTML += `<span class="log-err">${escapeHtml(data.detail || 'Hiba')}</span>\n`;
+            out.scrollTop = out.scrollHeight;
+            return;
+        }
         if (data.stdout) out.innerHTML += escapeHtml(data.stdout);
         if (data.stderr) out.innerHTML += `<span class="log-err">${escapeHtml(data.stderr)}</span>`;
         out.innerHTML += `\n`;

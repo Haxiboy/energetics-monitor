@@ -2,16 +2,23 @@ import sqlite3
 import os
 import json
 import subprocess
+from collections import deque
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from web_ui.db_migrator import sync_database
 from web_ui.logger import sys_logger, LOG_PATH
+from web_ui.security import SecurityMiddleware, allowed_hosts, terminal_enabled
 
 app = FastAPI(title="Energy Analyzer API")
+
+app.add_middleware(SecurityMiddleware)
+if allowed_hosts():
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
 
 from web_ui.ha_routes import router as ha_router
 app.include_router(ha_router)
@@ -57,7 +64,10 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     sys_logger.error(f"API Hiba ({request.method} {request.url.path}): {exc}", exc_info=True)
-    return JSONResponse(status_code=500, content={"detail": str(exc)})
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Belső szerverhiba. A részletek a rendszernaplóban találhatók."},
+    )
 
 try:
     sync_database(DB_PATH, SCHEMA_PATH)
@@ -589,6 +599,13 @@ def reset_db():
 
 @app.post("/api/system/terminal")
 def run_terminal_command(cmd: TerminalCommandModel):
+    # Tetszőleges shell parancs futtatása = teljes hozzáférés a géphez.
+    # Csak kifejezett engedélyezéssel (ENERGY_ENABLE_TERMINAL=1) érhető el.
+    if not terminal_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="A beépített terminál le van tiltva. Engedélyezés: ENERGY_ENABLE_TERMINAL=1 környezeti változó.",
+        )
     command = cmd.command.strip()
     if not command:
         return {"returncode": 0, "stdout": "", "stderr": ""}
@@ -611,9 +628,9 @@ def run_terminal_command(cmd: TerminalCommandModel):
 def get_system_logs(lines: int = 200):
     if not os.path.exists(LOG_PATH):
         return {"content": "", "size_kb": 0}
+    lines = max(1, min(int(lines), 5000))
     with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
-        all_lines = f.readlines()
-    tail = "".join(all_lines[-lines:])
+        tail = "".join(deque(f, maxlen=lines))
     size_kb = round(os.path.getsize(LOG_PATH) / 1024, 1)
     return {"content": tail, "size_kb": size_kb}
 

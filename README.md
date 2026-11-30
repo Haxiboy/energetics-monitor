@@ -112,15 +112,38 @@ pip install -r requirements.txt
 A virtuális környezet aktiválása után indítsd el a FastAPI szervert (`uvicorn`):
 
 ```
-uvicorn web_ui.app:app --host 0.0.0.0 --port 8080
+uvicorn web_ui.app:app --host 127.0.0.1 --port 8080
 
 ```
 
-* A `--host 0.0.0.0` paraméterrel a helyi hálózatról is elérhetővé válik (nem csak `localhost`-ról).
+* A `--host 127.0.0.1` csak a saját gépről engedi elérni a felületet. Ez a biztonságos alapértelmezés.
 
 * A `--port 8080` alapértelmezett portot igény szerint más szabad portra cserélheted.
 
-* Megnyitás böngészőben: `http://localhost:8080` (vagy a kiszolgáló gép helyi IP-címén a `8080`-as porton).
+* Megnyitás böngészőben: `http://localhost:8080`.
+
+### 4. Elérés a helyi hálózatról (biztonsági beállítások)
+
+Ha a felületet más gépről (vagy Home Assistant `iframe`-ből) is el akarod érni, `--host 0.0.0.0`-val indítsd, de **előtte kapcsold be a jelszavas védelmet**. Enélkül bárki a hálózaton módosíthatja vagy törölheti az adatbázist, és hozzáférhet a Home Assistant kapcsolathoz.
+
+A védelmet környezeti változókkal lehet beállítani:
+
+| Változó | Jelentés |
+| --- | --- |
+| `ENERGY_UI_PASSWORD` | Ha be van állítva, minden kéréshez HTTP Basic hitelesítés kell (a böngésző bekéri). |
+| `ENERGY_UI_USER` | Felhasználónév a hitelesítéshez (alapértelmezés: `admin`). |
+| `ENERGY_ALLOWED_HOSTS` | Vesszővel elválasztott hosztlista (pl. `localhost,127.0.0.1,192.168.1.10`). Más `Host` fejlécű kérést nem szolgál ki (DNS-rebinding elleni védelem). |
+| `ENERGY_ENABLE_TERMINAL` | `1` esetén engedélyezi a beépített terminált. **Alapból tiltva**, mert tetszőleges parancsot futtat a gépen. |
+
+Példa (PowerShell):
+
+```
+$env:ENERGY_UI_PASSWORD = "eros-jelszo"
+$env:ENERGY_ALLOWED_HOSTS = "localhost,127.0.0.1,192.168.1.10"
+uvicorn web_ui.app:app --host 0.0.0.0 --port 8080
+```
+
+* A Home Assistant tokent a szerver nem adja vissza a felületnek. Mentés után a mező üres marad, és csak csere esetén kell újat beírni.
 
 * **Home Assistant beágyazás:** a felület könnyen megjeleníthető Home Assistantban is (pl. beágyazott nézetben / `iframe` / `panel_iframe` megoldással), így egy helyen érhető el az okosotthonnal.
 

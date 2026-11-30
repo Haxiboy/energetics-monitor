@@ -50,7 +50,12 @@ window.HaEntitiesModule = (() => {
         const res = await fetch("/api/ha/config");
         const cfg = await res.json();
         document.getElementById("ha-url").value = cfg.ha_url || "";
-        document.getElementById("ha-token").value = cfg.ha_token || "";
+        // A szerver biztonsági okból nem adja vissza a tokent, csak azt, hogy van-e mentve.
+        const tokenEl = document.getElementById("ha-token");
+        tokenEl.value = "";
+        tokenEl.placeholder = cfg.has_token
+            ? "Token elmentve (rejtett) – csak cseréhez írj be újat"
+            : "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...";
     }
 
     async function testConnection() {
@@ -78,12 +83,18 @@ window.HaEntitiesModule = (() => {
     async function saveConfig() {
         const ha_url = document.getElementById("ha-url").value.trim();
         const ha_token = document.getElementById("ha-token").value.trim();
-        await fetch("/api/ha/config", {
+        const res = await fetch("/api/ha/config", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ ha_url, ha_token })
         });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            showToast(`❌ ${data.detail || "Mentési hiba"}`);
+            return;
+        }
         showToast("Home Assistant kapcsolat elmentve!");
+        await loadConfig();
         await loadEntities();
     }
 

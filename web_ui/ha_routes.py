@@ -4,6 +4,7 @@ import sqlite3
 import urllib.error
 import urllib.request
 from typing import List
+from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -24,7 +25,25 @@ def get_db():
 
 class HaConfigModel(BaseModel):
     ha_url: str
-    ha_token: str
+    # Üres token = a már elmentett token megtartása (a token sosem megy vissza a kliensnek).
+    ha_token: str = ""
+
+
+def _validate_ha_url(raw_url: str) -> str:
+    """Csak http(s) sémájú, hosztot tartalmazó URL-t enged (SSRF / file:// ellen)."""
+    url = (raw_url or "").strip().rstrip("/")
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(
+            status_code=400,
+            detail="Érvénytelen Home Assistant URL. Formátum: http(s)://host:port",
+        )
+    return url
+
+
+def _load_stored_token(conn) -> str:
+    row = conn.execute("SELECT ha_token FROM ha_config WHERE id = 1").fetchone()
+    return (row["ha_token"] or "") if row else ""
 
 
 class MonitoredEntityItem(BaseModel):
@@ -65,27 +84,40 @@ def get_ha_config():
     row = conn.execute("SELECT ha_url, ha_token FROM ha_config WHERE id = 1").fetchone()
     conn.close()
     if not row:
-        return {"ha_url": "http://homeassistant.local:8123", "ha_token": ""}
-    return dict(row)
+        return {"ha_url": "http://homeassistant.local:8123", "has_token": False}
+    # A tokent szándékosan nem adjuk vissza: aki az API-t eléri, ne tudja kiolvasni.
+    return {"ha_url": row["ha_url"], "has_token": bool(row["ha_token"])}
 
 
 @router.post("/config")
 def save_ha_config(cfg: HaConfigModel):
+    url = _validate_ha_url(cfg.ha_url)
     conn = get_db()
-    conn.execute(
-        "UPDATE ha_config SET ha_url = ?, ha_token = ? WHERE id = 1",
-        (cfg.ha_url.strip().rstrip("/"), cfg.ha_token.strip()),
-    )
-    conn.commit()
-    conn.close()
+    try:
+        token = cfg.ha_token.strip() or _load_stored_token(conn)
+        conn.execute(
+            "UPDATE ha_config SET ha_url = ?, ha_token = ? WHERE id = 1",
+            (url, token),
+        )
+        conn.commit()
+    finally:
+        conn.close()
     return {"status": "ok"}
 
 
 @router.post("/test-connection")
 def test_ha_connection(cfg: HaConfigModel):
-    if not cfg.ha_url.strip() or not cfg.ha_token.strip():
+    url = _validate_ha_url(cfg.ha_url)
+    token = cfg.ha_token.strip()
+    if not token:
+        conn = get_db()
+        try:
+            token = _load_stored_token(conn)
+        finally:
+            conn.close()
+    if not token:
         raise HTTPException(status_code=400, detail="Add meg a Home Assistant URL-t és a Tokent!")
-    states = _fetch_ha_states(cfg.ha_url, cfg.ha_token)
+    states = _fetch_ha_states(url, token)
     return {"status": "ok", "entity_count": len(states)}
 
 
