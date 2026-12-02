@@ -1,4 +1,4 @@
-# Energetics Monitor (`v0.1.2`)
+# Energetics Monitor
 
 Home Assistant alapú épületenergetikai, fűtés-, puffer- és hőveszteség-elemző rendszer. Python **FastAPI** backendből, **SQLite** (`data/energy_analytics.db`) adattárból, natív **C++** elemzőmotorból (`engine/`), **Core Engine** feldolgozómodulokból (`core_engine/`) és böngészős **Web UI** felületből (`web_ui/`) épül fel.
 
