@@ -108,6 +108,10 @@ window.HaEntitiesModule = (() => {
         dirtyMap = {};
         updateMonitoredBadge();
         renderTable();
+
+        if (window.EntityGroupingModule && typeof window.EntityGroupingModule.loadMetadata === "function") {
+            await window.EntityGroupingModule.loadMetadata();
+        }
     }
 
     function updateMonitoredBadge() {
@@ -209,10 +213,6 @@ window.HaEntitiesModule = (() => {
 
         if (hasGroupingSaver) {
             await window.EntityGroupingModule.saveAllGrouping();
-            if (hasGroupingSaver) {
-                await window.EntityGroupingModule.saveAllGrouping();
-                renderTable();
-            }
         }
     }
 

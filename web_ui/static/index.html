@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="hu">
 <head>
     <meta charset="UTF-8">
@@ -158,7 +158,7 @@
         .list-item {
             display: flex; justify-content: space-between; align-items: center;
             background: var(--card); padding: 9px 12px; border-radius: 6px;
-            border: 1px solid var(--border); font-size: 0.86rem;
+            border: 1px solid var(--border); font-size: 0.86rem; gap: 8px;
         }
         .badge {
             display: inline-block; padding: 2px 7px; border-radius: 4px;
@@ -169,6 +169,7 @@
         .badge-gen { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; }
         .badge-central { background: rgba(16, 185, 129, 0.15); color: var(--success); }
         .badge-hvac { background: rgba(236, 72, 153, 0.18); color: #f472b6; }
+        .badge-double { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
 
         .circuit-box {
             background: var(--ha-bg-subpanel, #151b23);
@@ -202,6 +203,15 @@
             border-radius: 6px;
             font-size: 0.88rem;
             margin-top: 14px;
+        }
+
+        .sub-form-panel {
+            background: var(--ha-bg-subpanel, #151b23);
+            border: 1px dashed var(--border);
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-top: 8px;
+            width: 100%;
         }
 
         .console-box {
@@ -256,8 +266,8 @@
 </nav>
 
 <!-- ==================== FŐNÉZET 1: SETTINGS ==================== -->
- <div id="view-dashboard" class="container" style="display:none;"></div>
- <div id="view-entities" class="container" style="display:none;"></div>
+<div id="view-dashboard" class="container" style="display:none;"></div>
+<div id="view-entities" class="container" style="display:none;"></div>
 <div id="view-settings" class="container">
 
     <!-- 1. SZINT: 4 FŐ KATEGÓRIA -->
@@ -275,7 +285,7 @@
             <div class="grid-3">
                 <div class="field">
                     <label>Ingatlan címe</label>
-                    <input type="text" id="b-address" placeholder="pl. 1234 Minta utca 1.">
+                    <input type="text" id="b-address" placeholder="pl. 2366 Kakucs, Fő utca 12.">
                 </div>
                 <div class="field">
                     <label>Teljes fűtött alapterület (m²)</label>
@@ -312,7 +322,7 @@
     <div id="cat-retention" style="display:none;">
         <div class="sub-tabs">
             <button id="sub-btn-insulation" class="sub-tab-btn active" onclick="switchRetentionSub('insulation')">🧱 Falazat, Födém & Aljzat szigetelés</button>
-            <button id="sub-btn-windows" class="sub-tab-btn" onclick="switchRetentionSub('windows')">🪟 Nyílászárók (Ablakok & Ajtók)</button>
+            <button id="sub-btn-windows" class="sub-tab-btn" onclick="switchRetentionSub('windows')">🪟 Nyílászárók (Ablakok, Ajtók, Garázsajtók)</button>
         </div>
 
         <!-- HŐVISSZATARTÁS ALFÜL 2.1: SZIGETELÉS -->
@@ -401,42 +411,55 @@
         <!-- HŐVISSZATARTÁS ALFÜL 2.2: NYÍLÁSZÁRÓK -->
         <div id="subtab-windows" style="display:none;">
             <div class="card">
-                <h2>🪟 Nyílászáró típusok definiálása (Ablak 1, Ablak 2, Teraszajtó...)</h2>
+                <h2>🪟 Nyílászáró típusok definiálása (Ablak, Ajtó, Garázsajtó...)</h2>
                 <p style="color:var(--muted); font-size:0.86rem; margin-top:-4px;">
-                    Itt rögzítheted a házban található nyílászáró típusokat. Ezeket utána a <strong>🏠 Épület & Helyiségek</strong> fülön tudod darabszám szerint hozzárendelni az egyes helyiségekhez.
+                    Itt rögzítheted a ház nyílászáró típusait méretfüggő U-érték kalkulációval (üveg nélküli vagy egyedi üvegméretes ajtók, PVC+Alu keret és garázsajtók is). Dupla ajtónál/ablaknál vedd fel külön a külső és a belső típust, majd a <strong>🏠 Épület & Helyiségek</strong> fülön párosítsd össze őket egyetlen nyílásra!
                 </p>
                 <div class="form-row" style="padding-bottom: 16px; border-bottom: 1px solid var(--border);">
                     <div class="field" style="min-width: 170px;">
                         <label>Egyedi elnevezés</label>
-                        <input type="text" id="wt-name" placeholder="pl. Ablak 1 / Teraszajtó">
+                        <input type="text" id="wt-name" placeholder="pl. Bejárati ajtó / Garázskapu">
                     </div>
-                    <div class="field" style="max-width: 145px;">
+                    <div class="field" style="max-width: 155px;">
                         <label>Kategória</label>
-                        <select id="wt-type">
+                        <select id="wt-type" onchange="onWindowTypeCategoryChange()">
                             <option value="window">Ablak</option>
                             <option value="door">Ajtó / Teraszajtó</option>
+                            <option value="garage_door">Garázsajtó</option>
                         </select>
                     </div>
-                    <div class="field" style="max-width: 150px;">
+                    <div class="field" id="wt-garage-wrap" style="display:none; min-width: 240px;">
+                        <label>Garázsajtó kivitele</label>
+                        <select id="wt-garage-type" onchange="updateWtUPreview()">
+                            <option value="solid_wood">Tömörfa garázsajtó (1,8–2,5 W/m²K)</option>
+                            <option value="insulated_wood_40">Hőszigetelt fa 40–45 mm, PU/EPS (1,1–1,5 W/m²K)</option>
+                            <option value="insulated_double_wood">Hőszigetelt kétszárnyú fa (1,2–1,6 W/m²K)</option>
+                            <option value="thick_wood_60">Vastagított fa 60+ mm (0,8–1,1 W/m²K)</option>
+                        </select>
+                    </div>
+                    <div class="field" id="wt-mat-wrap" style="max-width: 175px;">
                         <label>Keret anyaga</label>
-                        <select id="wt-mat">
+                        <select id="wt-mat" onchange="updateWtUPreview()">
                             <option value="pvc">Műanyag (PVC)</option>
+                            <option value="pvc_alu">Műanyag + Alu (PVC+Alu)</option>
                             <option value="wood_modern">Korszerű fa</option>
+                            <option value="wood_alu">Fa-Alumínium</option>
                             <option value="wood_old">Régi fa (gerébtokos)</option>
-                            <option value="alu">Alumínium / Fa-alu</option>
+                            <option value="alu">Alumínium</option>
                         </select>
                     </div>
-                    <div class="field" style="max-width: 135px;">
+                    <div class="field" style="max-width: 155px;">
                         <label>Üvegezés</label>
-                        <select id="wt-layers">
+                        <select id="wt-layers" onchange="onWindowGlazingChange()">
+                            <option value="0">Nincs üveg (tömör)</option>
                             <option value="1">1 rétegű</option>
                             <option value="2" selected>2 rétegű</option>
                             <option value="3">3 rétegű</option>
                         </select>
                     </div>
-                    <div class="field" style="max-width: 155px;">
+                    <div class="field" id="wt-gas-wrap" style="max-width: 165px;">
                         <label>Gáz / Bevonat</label>
-                        <select id="wt-gas">
+                        <select id="wt-gas" onchange="updateWtUPreview()">
                             <option value="air">Levegő (régi)</option>
                             <option value="argon_lowe" selected>Argon + Low-E</option>
                             <option value="krypton_lowe">Kripton + 2×Low-E</option>
@@ -452,9 +475,34 @@
                     </div>
                     <div class="field" style="max-width: 95px;">
                         <label>Felület (m²)</label>
-                        <input type="number" step="0.01" id="wt-area" placeholder="2.25">
+                        <input type="number" step="0.01" id="wt-area" placeholder="2.25" oninput="updateWtUPreview()">
                     </div>
                     <button class="btn" onclick="addWindowType()">+ Típus felvétele</button>
+
+                    <!-- Opcionális egyedi üvegméret (ajtókhoz / üveges garázsajtókhoz) -->
+                    <div id="wt-glass-size-row" class="sub-form-panel" style="display:none;">
+                        <div style="font-size:0.8rem; color:var(--accent); font-weight:600; margin-bottom:8px;">
+                            🪟 Egyedi üvegfelület mérete (opcionális — pontosabb felületarányos U-számításhoz; üresen hagyva automatikus becslés)
+                        </div>
+                        <div class="form-row">
+                            <div class="field" style="max-width: 130px;">
+                                <label>Üveg szélesség (cm)</label>
+                                <input type="number" id="wt-glass-w" placeholder="pl. 50" oninput="calcWtGlassArea()">
+                            </div>
+                            <div class="field" style="max-width: 130px;">
+                                <label>Üveg magasság (cm)</label>
+                                <input type="number" id="wt-glass-h" placeholder="pl. 120" oninput="calcWtGlassArea()">
+                            </div>
+                            <div class="field" style="max-width: 135px;">
+                                <label>Üveg felület (m²)</label>
+                                <input type="number" step="0.01" id="wt-glass-area" placeholder="pl. 0.60" oninput="updateWtUPreview()">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="info-pill" id="wt-u-preview" style="width:100%; margin-top:8px;">
+                        📐 Add meg a méreteket a méretfüggő U-érték előnézethez.
+                    </div>
                 </div>
 
                 <div id="window-types-list" class="item-list" style="margin-top: 14px;"></div>
@@ -830,8 +878,30 @@
         'expansion_vessel': 'Tágulási tartály',
         'hydraulic_separator': 'Hidraulikus váltó / Egyéb'
     };
-    const OPENING_LABELS = { 'window': 'Ablak', 'door': 'Ajtó' };
-    const FRAME_LABELS = { 'pvc': 'Műanyag (PVC)', 'wood_modern': 'Korszerű fa', 'wood_old': 'Régi fa', 'alu': 'Alumínium' };
+    const OPENING_LABELS = {
+        'window': 'Ablak',
+        'door': 'Ajtó',
+        'garage_door': 'Garázsajtó'
+    };
+    const FRAME_LABELS = {
+        'pvc': 'Műanyag (PVC)',
+        'pvc_alu': 'Műanyag + Alu (PVC+Alu)',
+        'wood_modern': 'Korszerű fa',
+        'wood': 'Korszerű fa',
+        'wood_alu': 'Fa-Alumínium',
+        'wood_old': 'Régi fa',
+        'alu': 'Alumínium'
+    };
+    const GARAGE_DOOR_LABELS = {
+        'solid_wood': 'Tömörfa garázsajtó',
+        'insulated_wood_40': 'Hőszigetelt fa (40–45 mm, PU/EPS)',
+        'insulated_double_wood': 'Hőszigetelt kétszárnyú fa',
+        'thick_wood_60': 'Vastagított fa (60+ mm)'
+    };
+    const AIR_GAP_LABELS = {
+        'closed': 'Zárt légrés',
+        'slightly_ventilated': 'Enyhén szellőző légrés'
+    };
 
     let windowTypesCache = [];
     let heatEmittersCache = [];
@@ -869,6 +939,9 @@
                 container.innerHTML = await resp.text();
                 container.dataset.loaded = '1';
             }
+            if (window.EntityGroupingModule && typeof window.EntityGroupingModule.loadMetadata === 'function') {
+                await window.EntityGroupingModule.loadMetadata();
+            }
             await window.HaEntitiesModule.init();
         }
         if (view === 'system') {
@@ -876,7 +949,6 @@
             loadSystemLogs();
         }
     }
-
 
     // 1. SZINT: Fő kategória váltó (4 külön főfül)
     function switchMainCategory(cat) {
@@ -889,13 +961,15 @@
         }
     }
 
-
     // 2. SZINT (Hővisszatartáson belül): Szigetelés / Nyílászárók
     function switchRetentionSub(sub) {
         ['insulation', 'windows'].forEach(s => {
             document.getElementById(`subtab-${s}`).style.display = (s === sub) ? 'block' : 'none';
             document.getElementById(`sub-btn-${s}`).classList.toggle('active', s === sub);
         });
+        if (sub === 'windows') {
+            onWindowTypeCategoryChange(false);
+        }
     }
 
     // 2. SZINT (Épületgépészeten belül): Hőleadók / Hőtermelők / Egyéb HVAC
@@ -1031,7 +1105,7 @@
     }
 
     function escapeHtml(str) {
-        return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
     // --- ÉPÜLET & HŐVISSZATARTÁS ---
@@ -1106,10 +1180,183 @@
         showToast('Szigetelési adatok elmentve!');
     }
 
+    // --- NYÍLÁSZÁRÓK (Méretfüggő U-érték kalkulátorral) ---
+    function onWindowTypeCategoryChange(autoDefaults = true) {
+        const opType = document.getElementById('wt-type').value;
+        const isGarage = opType === 'garage_door';
+        const isWindow = opType === 'window';
+
+        document.getElementById('wt-garage-wrap').style.display = isGarage ? 'flex' : 'none';
+        document.getElementById('wt-mat-wrap').style.display = isGarage ? 'none' : 'flex';
+
+        const layersSel = document.getElementById('wt-layers');
+        const noGlassOpt = layersSel.querySelector('option[value="0"]');
+        if (noGlassOpt) {
+            noGlassOpt.disabled = isWindow;
+        }
+        if (autoDefaults) {
+            if (isGarage) {
+                layersSel.value = '0';
+            } else if (isWindow && layersSel.value === '0') {
+                layersSel.value = '2';
+            }
+        }
+        onWindowGlazingChange();
+    }
+
+    function onWindowGlazingChange() {
+        const opType = document.getElementById('wt-type').value;
+        const layers = parseInt(document.getElementById('wt-layers').value, 10) || 0;
+        const hasGlass = layers > 0;
+
+        document.getElementById('wt-gas-wrap').style.display = hasGlass ? 'flex' : 'none';
+        const showGlassSize = hasGlass && (opType === 'door' || opType === 'garage_door');
+        document.getElementById('wt-glass-size-row').style.display = showGlassSize ? 'block' : 'none';
+        updateWtUPreview();
+    }
+
     function calcWtArea() {
         const w = parseFloat(document.getElementById('wt-w').value) || 0;
         const h = parseFloat(document.getElementById('wt-h').value) || 0;
         if (w > 0 && h > 0) document.getElementById('wt-area').value = ((w * h) / 10000).toFixed(2);
+        updateWtUPreview();
+    }
+
+    function calcWtGlassArea() {
+        const gw = parseFloat(document.getElementById('wt-glass-w').value) || 0;
+        const gh = parseFloat(document.getElementById('wt-glass-h').value) || 0;
+        if (gw > 0 && gh > 0) document.getElementById('wt-glass-area').value = ((gw * gh) / 10000).toFixed(2);
+        updateWtUPreview();
+    }
+
+    function estimateOpeningUClient(wt) {
+        const opType = wt.opening_type || 'window';
+        let wM = (parseFloat(wt.width_cm) || 0) / 100;
+        let hM = (parseFloat(wt.height_cm) || 0) / 100;
+        let area = parseFloat(wt.area_m2) || (wM > 0 && hM > 0 ? wM * hM : 0);
+        if ((wM <= 0 || hM <= 0) && area > 0) {
+            if (opType === 'door') {
+                wM = Math.min(1.1, Math.max(0.75, Math.sqrt(area * 0.48)));
+                hM = area / wM;
+            } else if (opType === 'garage_door') {
+                hM = 2.1;
+                wM = Math.max(1.0, area / hM);
+            } else {
+                wM = Math.sqrt(area);
+                hM = wM;
+            }
+        }
+        const layers = Math.max(0, parseInt(wt.glazing_layers, 10) || 0);
+        const hasGlass = layers > 0;
+        const gas = String(wt.gas_lowe || '').toLowerCase();
+        const hasLowe = gas.includes('lowe');
+        const hasArgon = gas.includes('argon') || gas.includes('krypton');
+
+        let uG = 0, psiG = 0;
+        if (layers >= 3) { uG = hasLowe ? 0.65 : 1.60; psiG = hasLowe ? 0.040 : 0.060; }
+        else if (layers === 2) {
+            if (hasLowe) { uG = 1.10; psiG = 0.045; }
+            else if (hasArgon) { uG = 1.40; psiG = 0.055; }
+            else { uG = 2.70; psiG = 0.065; }
+        } else if (layers === 1) { uG = 5.70; psiG = 0.070; }
+
+        let glassArea = 0, glassPerim = 0;
+        const gwCm = parseFloat(wt.glass_width_cm) || 0;
+        const ghCm = parseFloat(wt.glass_height_cm) || 0;
+        const gaExp = parseFloat(wt.glass_area_m2) || 0;
+        const frame = String(wt.frame_material || 'pvc').toLowerCase();
+
+        if (hasGlass && area > 0) {
+            if (gwCm > 0 && ghCm > 0) {
+                const gwM = gwCm / 100, ghM = ghCm / 100;
+                glassArea = Math.min(area * 0.92, gwM * ghM);
+                glassPerim = 2 * (gwM + ghM);
+            } else if (gaExp > 0) {
+                glassArea = Math.min(area * 0.92, gaExp);
+                glassPerim = 4 * Math.sqrt(glassArea);
+            } else if (opType === 'window') {
+                const bf = (frame === 'pvc_alu' || frame === 'wood_old') ? 0.12 : 0.115;
+                const mullion = wM >= 1.35 ? 0.11 : 0;
+                const gwM = Math.max(0, wM - 2 * bf - mullion);
+                const ghM = Math.max(0, hM - 2 * bf);
+                glassArea = Math.min(area * 0.85, gwM * ghM);
+                if (mullion > 0 && gwM > 0 && ghM > 0) glassPerim = 2 * (gwM + 2 * ghM);
+                else if (gwM > 0 && ghM > 0) glassPerim = 2 * (gwM + ghM);
+            } else if (opType === 'door') {
+                const gwM = Math.max(0, wM - 0.30);
+                const ghM = Math.max(0, hM - 0.65);
+                glassArea = Math.min(area * 0.65, gwM * ghM);
+                if (gwM > 0 && ghM > 0) glassPerim = 2 * (gwM + ghM);
+            } else {
+                glassArea = area * 0.12;
+                glassPerim = 4 * Math.sqrt(glassArea);
+            }
+        }
+
+        const opaqueArea = Math.max(0, area - glassArea);
+        let uOpaque = 1.50;
+        if (opType === 'garage_door') {
+            const gSpecs = {
+                'solid_wood': [1.85, 0.22, 1.80, 2.50, false],
+                'insulated_wood_40': [1.05, 0.16, 1.10, 1.50, false],
+                'insulated_double_wood': [1.08, 0.16, 1.20, 1.60, true],
+                'thick_wood_60': [0.76, 0.12, 0.80, 1.10, false]
+            };
+            const [uCore, psiEdge, uMin, uMax, hasCenter] = gSpecs[wt.garage_door_type] || gSpecs['solid_wood'];
+            const perim = (wM > 0 && hM > 0) ? 2 * (wM + hM) : 4 * Math.sqrt(Math.max(area, 1));
+            const edgeLen = perim + (hasCenter ? hM : 0);
+            const rawU = uCore + (psiEdge * edgeLen / Math.max(area, 1));
+            uOpaque = Math.min(uMax, Math.max(uMin, rawU));
+        } else {
+            let uFrame = 1.50, uPanel = 1.50;
+            if (frame === 'pvc_alu') { uFrame = 1.25; uPanel = 1.15; }
+            else if (frame === 'pvc') { uFrame = 1.30; uPanel = 1.25; }
+            else if (frame === 'wood_old') { uFrame = 2.20; uPanel = 2.40; }
+            else if (frame === 'wood_alu') { uFrame = 1.35; uPanel = 1.25; }
+            else if (frame.includes('wood')) { uFrame = 1.45; uPanel = 1.55; }
+            else if (frame.includes('alu')) { uFrame = 2.10; uPanel = 1.75; }
+
+            if (opType === 'door') {
+                const bf = 0.115;
+                const innerArea = Math.min(area, Math.max(0, wM - 2 * bf) * Math.max(0, hM - 2 * bf));
+                const frameOnly = Math.max(0, area - innerArea);
+                const panelOnly = Math.max(0, opaqueArea - frameOnly);
+                uOpaque = opaqueArea > 0.01 ? ((frameOnly * uFrame + panelOnly * uPanel) / opaqueArea) : uFrame;
+            } else {
+                uOpaque = uFrame;
+            }
+        }
+
+        let uW = uOpaque;
+        if (area > 0.01) {
+            uW = ((glassArea * uG) + (opaqueArea * uOpaque) + (glassPerim * psiG)) / area;
+        }
+        return { uW: uW.toFixed(2), area: area.toFixed(2), glassArea: glassArea.toFixed(2), hasGlass };
+    }
+
+    function updateWtUPreview() {
+        const prev = document.getElementById('wt-u-preview');
+        if (!prev) return;
+        const wt = {
+            opening_type: document.getElementById('wt-type').value,
+            garage_door_type: document.getElementById('wt-garage-type').value,
+            frame_material: document.getElementById('wt-mat').value,
+            glazing_layers: parseInt(document.getElementById('wt-layers').value, 10) || 0,
+            gas_lowe: document.getElementById('wt-gas').value,
+            width_cm: parseFloat(document.getElementById('wt-w').value) || 0,
+            height_cm: parseFloat(document.getElementById('wt-h').value) || 0,
+            area_m2: parseFloat(document.getElementById('wt-area').value) || 0,
+            glass_width_cm: parseFloat(document.getElementById('wt-glass-w').value) || 0,
+            glass_height_cm: parseFloat(document.getElementById('wt-glass-h').value) || 0,
+            glass_area_m2: parseFloat(document.getElementById('wt-glass-area').value) || 0
+        };
+        if (wt.area_m2 <= 0 && (wt.width_cm <= 0 || wt.height_cm <= 0)) {
+            prev.innerHTML = '📐 Add meg a szélességet és magasságot (vagy felületet) a méretfüggő U-érték előnézethez.';
+            return;
+        }
+        const est = estimateOpeningUClient(wt);
+        const glassTxt = est.hasGlass ? `Üvegfelület: <strong>${est.glassArea} m²</strong>` : '<strong>Üveg nélkül (tömör)</strong>';
+        prev.innerHTML = `📐 <strong>Méretfüggő becsült U-érték:</strong> <strong>${est.uW} W/m²K</strong> &nbsp;|&nbsp; Teljes felület: <strong>${est.area} m²</strong> &nbsp;|&nbsp; ${glassTxt}`;
     }
 
     async function loadWindowTypes() {
@@ -1123,16 +1370,37 @@
         }
         windowTypesCache.forEach(wt => {
             const dim = (wt.width_cm > 0 && wt.height_cm > 0) ? `${wt.width_cm}×${wt.height_cm} cm • ` : '';
+            const opLbl = OPENING_LABELS[wt.opening_type] || wt.opening_type;
+            const layers = parseInt(wt.glazing_layers, 10) || 0;
+            const matTxt = (wt.opening_type === 'garage_door')
+                ? (GARAGE_DOOR_LABELS[wt.garage_door_type] || 'Garázsajtó')
+                : (FRAME_LABELS[wt.frame_material] || wt.frame_material);
+
+            let glassTxt = 'üveg nélkül (tömör)';
+            if (layers > 0) {
+                glassTxt = `${layers} rétegű üveg`;
+                if (wt.glass_width_cm > 0 && wt.glass_height_cm > 0) {
+                    glassTxt += ` (${wt.glass_width_cm}×${wt.glass_height_cm} cm, ${wt.glass_area_m2 || ((wt.glass_width_cm * wt.glass_height_cm) / 10000).toFixed(2)} m²)`;
+                } else if (wt.glass_area_m2 > 0) {
+                    glassTxt += ` (${wt.glass_area_m2} m²)`;
+                }
+            }
+            const uBadge = (wt.estimated_u !== undefined && wt.estimated_u !== null)
+                ? ` <span class="badge">U ≈ ${wt.estimated_u} W/m²K</span>`
+                : '';
+
             const item = document.createElement('div');
             item.className = 'list-item';
             item.innerHTML = `
                 <div>
-                    <span class="badge badge-win">${OPENING_LABELS[wt.opening_type]}</span>
-                    <strong>${wt.name}</strong> &nbsp;—&nbsp;
+                    <span class="badge badge-win">${escapeHtml(opLbl)}</span>
+                    <strong>${escapeHtml(wt.name)}</strong>${uBadge} &nbsp;—&nbsp;
                     ${dim}<strong>${wt.area_m2} m²</strong> &nbsp;•&nbsp;
-                    ${FRAME_LABELS[wt.frame_material] || wt.frame_material}, ${wt.glazing_layers} rétegű üveg
+                    ${escapeHtml(matTxt)}, ${escapeHtml(glassTxt)}
                 </div>
-                <button class="btn btn-danger" onclick="deleteWindowType(${wt.id})">Törlés</button>
+                <div style="display:flex; align-items:center; gap:4px;">
+                    <button class="btn btn-danger" onclick="deleteWindowType(${wt.id})">Törlés</button>
+                </div>
             `;
             list.appendChild(item);
         });
@@ -1141,23 +1409,35 @@
     async function addWindowType() {
         const name = document.getElementById('wt-name').value.trim();
         const opening_type = document.getElementById('wt-type').value;
-        const frame_material = document.getElementById('wt-mat').value;
-        const glazing_layers = parseInt(document.getElementById('wt-layers').value) || 2;
-        const gas_lowe = document.getElementById('wt-gas').value;
+        const garage_door_type = (opening_type === 'garage_door') ? document.getElementById('wt-garage-type').value : '';
+        const frame_material = (opening_type === 'garage_door') ? 'wood' : document.getElementById('wt-mat').value;
+        const glazing_layers = parseInt(document.getElementById('wt-layers').value, 10) || 0;
+        const gas_lowe = glazing_layers > 0 ? document.getElementById('wt-gas').value : 'none';
         const width_cm = parseFloat(document.getElementById('wt-w').value) || 0;
         const height_cm = parseFloat(document.getElementById('wt-h').value) || 0;
         const area_m2 = parseFloat(document.getElementById('wt-area').value) || 0;
+        const glass_width_cm = glazing_layers > 0 ? (parseFloat(document.getElementById('wt-glass-w').value) || 0) : 0;
+        const glass_height_cm = glazing_layers > 0 ? (parseFloat(document.getElementById('wt-glass-h').value) || 0) : 0;
+        const glass_area_m2 = glazing_layers > 0 ? (parseFloat(document.getElementById('wt-glass-area').value) || 0) : 0;
 
         if (!name || area_m2 <= 0) { alert('Add meg a nyílászáró nevét és a méretét!'); return; }
         await fetch('/api/settings/window-types', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, opening_type, frame_material, glazing_layers, gas_lowe, width_cm, height_cm, area_m2 })
+            body: JSON.stringify({
+                name, opening_type, frame_material, glazing_layers, gas_lowe,
+                width_cm, height_cm, area_m2,
+                glass_width_cm, glass_height_cm, glass_area_m2, garage_door_type
+            })
         });
         document.getElementById('wt-name').value = '';
         document.getElementById('wt-w').value = '';
         document.getElementById('wt-h').value = '';
         document.getElementById('wt-area').value = '';
+        document.getElementById('wt-glass-w').value = '';
+        document.getElementById('wt-glass-h').value = '';
+        document.getElementById('wt-glass-area').value = '';
+        updateWtUPreview();
         showToast(`"${name}" típus hozzáadva!`);
         await loadWindowTypes();
         loadRooms();
@@ -1519,26 +1799,47 @@
         loadRooms();
     }
 
+    function onRoomSecondaryOpeningChange(roomId) {
+        const secSel = document.getElementById(`op-wt2-${roomId}`);
+        const gapWrap = document.getElementById(`op-gap-wrap-${roomId}`);
+        if (secSel && gapWrap) {
+            gapWrap.style.display = secSel.value ? 'flex' : 'none';
+        }
+    }
+
     async function assignOpening(roomId) {
         const wtSelect = document.getElementById(`op-wt-${roomId}`);
         if (!wtSelect || !wtSelect.value) { alert('Előbb vegyél fel nyílászáró típust a Hővisszatartás fülön!'); return; }
+        const secSelect = document.getElementById(`op-wt2-${roomId}`);
+        const gapSelect = document.getElementById(`op-gap-${roomId}`);
+        const secondary_window_type_id = (secSelect && secSelect.value) ? parseInt(secSelect.value, 10) : null;
+        const air_gap_mode = (gapSelect && gapSelect.value) ? gapSelect.value : 'closed';
+
         await fetch('/api/settings/openings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 room_id: roomId,
-                window_type_id: parseInt(wtSelect.value),
-                quantity: parseInt(document.getElementById(`op-qty-${roomId}`).value) || 1,
-                note: document.getElementById(`op-note-${roomId}`).value
+                window_type_id: parseInt(wtSelect.value, 10),
+                quantity: parseInt(document.getElementById(`op-qty-${roomId}`).value, 10) || 1,
+                note: document.getElementById(`op-note-${roomId}`).value,
+                secondary_window_type_id,
+                air_gap_mode
             })
         });
-        showToast('Nyílászáró hozzárendelve!');
+        showToast(secondary_window_type_id ? 'Dupla nyílászáró hozzárendelve!' : 'Nyílászáró hozzárendelve!');
         loadRooms();
+        if (window.EntityGroupingModule && typeof window.EntityGroupingModule.loadMetadata === 'function') {
+            window.EntityGroupingModule.loadMetadata();
+        }
     }
 
     async function deleteOpening(id) {
         await fetch(`/api/settings/openings/${id}`, { method: 'DELETE' });
         loadRooms();
+        if (window.EntityGroupingModule && typeof window.EntityGroupingModule.loadMetadata === 'function') {
+            window.EntityGroupingModule.loadMetadata();
+        }
     }
 
     async function assignEmitter(roomId) {
@@ -1593,16 +1894,22 @@
 
         let wtOptionsHtml = windowTypesCache.length === 0
             ? '<option value="">-- Nincs felvett nyílászáró --</option>'
-            : windowTypesCache.map(wt => `<option value="${wt.id}">${wt.name} (${wt.area_m2} m²)</option>`).join('');
+            : windowTypesCache.map(wt => {
+                const uTxt = (wt.estimated_u !== undefined && wt.estimated_u !== null) ? `, U=${wt.estimated_u}` : '';
+                return `<option value="${wt.id}">${escapeHtml(wt.name)} (${wt.area_m2} m²${uTxt})</option>`;
+            }).join('');
+
+        let wtSecondaryOptionsHtml = '<option value="">— Szimpla (nincs belső nyílászáró) —</option>' +
+            windowTypesCache.map(wt => `<option value="${wt.id}">+ Belső: ${escapeHtml(wt.name)} (${wt.area_m2} m²)</option>`).join('');
 
         let emOptionsHtml = heatEmittersCache.length === 0
             ? '<option value="">-- Nincs felvett hőleadó --</option>'
-            : heatEmittersCache.map(em => `<option value="${em.id}">${em.name} (${EMITTER_CAT_LABELS[em.category]}, ${em.power_kw} kW)</option>`).join('');
+            : heatEmittersCache.map(em => `<option value="${em.id}">${escapeHtml(em.name)} (${EMITTER_CAT_LABELS[em.category]}, ${em.power_kw} kW)</option>`).join('');
 
         const roomGenerators = heatGeneratorsCache.filter(g => g.scope === 'room');
         let genOptionsHtml = roomGenerators.length === 0
             ? '<option value="">-- Nincs helyi hőtermelő --</option>'
-            : roomGenerators.map(g => `<option value="${g.id}">${g.name} (${GENERATOR_CAT_LABELS[g.category]}, ${g.power_kw} kW)</option>`).join('');
+            : roomGenerators.map(g => `<option value="${g.id}">${escapeHtml(g.name)} (${GENERATOR_CAT_LABELS[g.category]}, ${g.power_kw} kW)</option>`).join('');
 
         rooms.forEach(room => {
             const totalOpeningArea = room.openings.reduce((acc, o) => acc + ((o.area_m2 || 0) * (o.quantity || 1)), 0).toFixed(2);
@@ -1612,43 +1919,57 @@
 
             let openingsHtml = room.openings.map(o => {
                 const sumArea = ((o.area_m2 || 0) * (o.quantity || 1)).toFixed(2);
-                const noteTxt = o.note ? ` <em>(${o.note})</em>` : '';
+                const noteTxt = o.note ? ` <em>(${escapeHtml(o.note)})</em>` : '';
+                const opLbl = OPENING_LABELS[o.opening_type] || o.opening_type;
+                const doubleBadge = o.is_double ? `<span class="badge badge-double">Dupla</span>` : '';
+                const secTxt = (o.is_double && o.secondary_wt_name)
+                    ? ` + <strong>${escapeHtml(o.secondary_wt_name)}</strong> <span style="color:var(--muted); font-size:0.78rem;">(${AIR_GAP_LABELS[o.air_gap_mode] || 'Zárt légrés'})</span>`
+                    : '';
+                const uTxt = (o.effective_u !== undefined && o.effective_u !== null)
+                    ? ` <span style="color:var(--muted); font-size:0.78rem;">• U=${o.effective_u} W/m²K</span>`
+                    : '';
                 return `
                     <div class="list-item">
                         <div>
-                            <span class="badge badge-win">${OPENING_LABELS[o.opening_type]}</span>
-                            <strong>${o.quantity}× ${o.wt_name}</strong>${noteTxt} — <strong>${sumArea} m²</strong>
+                            <span class="badge badge-win">${escapeHtml(opLbl)}</span>${doubleBadge}
+                            <strong>${o.quantity}× ${escapeHtml(o.wt_name)}</strong>${secTxt}${noteTxt} — <strong>${sumArea} m²</strong>${uTxt}
                         </div>
-                        <button class="btn btn-danger" onclick="deleteOpening(${o.id})">Törlés</button>
+                        <div style="display:flex; align-items:center; gap:4px;">
+                            <button class="btn btn-danger" onclick="deleteOpening(${o.id})">Törlés</button>
+                        </div>
                     </div>
                 `;
             }).join('');
 
             let emittersHtml = room.emitters.map(e => {
                 const sumKw = ((e.power_kw || 0) * (e.quantity || 1)).toFixed(2);
-                const noteTxt = e.note ? ` <em>(${e.note})</em>` : '';
+                const noteTxt = e.note ? ` <em>(${escapeHtml(e.note)})</em>` : '';
                 return `
                     <div class="list-item">
                         <div>
                             <span class="badge">${EMITTER_CAT_LABELS[e.category] || e.category}</span>
-                            <strong>${e.quantity}× ${e.em_name}</strong>${noteTxt} — <strong>${sumKw} kW</strong>
+                            <strong>${e.quantity}× ${escapeHtml(e.em_name)}</strong>${noteTxt} — <strong>${sumKw} kW</strong>
                         </div>
-                        <button class="btn btn-danger" onclick="deleteRoomEmitter(${e.id})">Törlés</button>
+                        <div style="display:flex; align-items:center; gap:4px;">
+                            <button class="btn btn-danger" onclick="deleteRoomEmitter(${e.id})">Törlés</button>
+                        </div>
                     </div>
                 `;
             }).join('');
 
             let generatorsHtml = room.generators.map(g => {
                 const sumKw = ((g.power_kw || 0) * (g.quantity || 1)).toFixed(2);
-                const noteTxt = g.note ? ` <em>(${g.note})</em>` : '';
+                const noteTxt = g.note ? ` <em>(${escapeHtml(g.note)})</em>` : '';
                 const scopTxt = g.scop > 0 ? ` • SCOP ${g.scop}` : '';
                 return `
                     <div class="list-item">
                         <div>
                             <span class="badge badge-gen">${GENERATOR_CAT_LABELS[g.category] || g.category}</span>
-                            <strong>${g.quantity}× ${g.gen_name}</strong>${noteTxt} — <strong>${sumKw} kW</strong>${scopTxt}
+                            <strong>${g.quantity}× ${escapeHtml(g.gen_name)}</strong>${noteTxt} — <strong>${sumKw} kW</strong>${scopTxt}
                         </div>
-                        <button class="btn btn-danger" onclick="deleteRoomGenerator(${g.id})">Törlés</button>
+                        <div style="display:flex; align-items:center; gap:4px;">
+                            <button class="btn btn-danger" onclick="deleteRoomGenerator(${g.id})">Törlés</button>
+                        </div>
                     </div>
                 `;
             }).join('');
@@ -1658,7 +1979,7 @@
             box.innerHTML = `
                 <div class="room-header">
                     <div>
-                        <h3>${room.name}</h3>
+                        <h3>${escapeHtml(room.name)}</h3>
                         <div class="room-stats">
                             Alapterület: <strong>${room.area_m2} m²</strong> &nbsp;|&nbsp;
                             Nyílászárók: <strong>${totalOpeningArea} m²</strong> &nbsp;|&nbsp;
@@ -1680,9 +2001,22 @@
                                 <input type="number" min="1" id="op-qty-${room.id}" value="1">
                             </div>
                             <div class="field" style="max-width: 100px;">
-                                <input type="text" id="op-note-${room.id}" placeholder="Megj.">
+                                <input type="text" id="op-note-${room.id}" placeholder="Megj. / Tájolás">
                             </div>
                             <button class="btn" onclick="assignOpening(${room.id})">+</button>
+                        </div>
+                        <div class="form-row" style="margin-top:6px;">
+                            <div class="field" style="min-width: 150px;">
+                                <select id="op-wt2-${room.id}" onchange="onRoomSecondaryOpeningChange(${room.id})" title="Dupla nyílászáró esetén válaszd ki a belső síkban lévő nyílászárót">
+                                    ${wtSecondaryOptionsHtml}
+                                </select>
+                            </div>
+                            <div class="field" id="op-gap-wrap-${room.id}" style="display:none; max-width: 165px;">
+                                <select id="op-gap-${room.id}" title="Köztes légrés állapota">
+                                    <option value="closed" selected>Zárt légrés (R=0,18)</option>
+                                    <option value="slightly_ventilated">Enyhén szellőző (R=0,09)</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
 
@@ -1733,6 +2067,7 @@
         await loadHvacComponents();
         await loadSolar();
         await loadRooms();
+        onWindowTypeCategoryChange(false);
     }
 
     initAll();

@@ -39,6 +39,7 @@ window.DashboardHeatingTab = (() => {
     function translateGenState(st) {
         const s = String(st || "").toLowerCase();
         if (s === "heating" || s === "heat" || s === "on") return "🟢 Fűt";
+        if (s === "heat_cool" || s === "auto") return "🟢 Aktív (Auto)";
         if (s === "idle" || s === "standby") return "⚪ Készenlét";
         if (s === "cooling" || s === "cool") return "🔵 Hűt";
         if (s === "off") return "⚪ Ki";
@@ -81,9 +82,9 @@ window.DashboardHeatingTab = (() => {
     function ensureLayout() {
         const host = getHostContainer();
         if (!host) return null;
-        if (host.dataset.heatingLayoutReady === "4") return host;
+        if (host.dataset.heatingLayoutReady === "5") return host;
 
-        host.dataset.heatingLayoutReady = "4";
+        host.dataset.heatingLayoutReady = "5";
         host.innerHTML = `
             <div id="ht-error-banner" style="display:none; margin-bottom:14px; padding:12px 14px; border-radius:8px; border:1px solid rgba(239,68,68,0.55); background:rgba(239,68,68,0.14); color:#fca5a5; font-size:0.85rem;"></div>
 
@@ -175,7 +176,7 @@ window.DashboardHeatingTab = (() => {
                     <h2 style="margin:0; border:none; padding:0;">❄️⚡ Helyi Kiegészítő Hőtermelők (Klímák, Elektromos fűtések)</h2>
                     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <div id="ht-local-gens-totals" style="font-size:0.85rem; color:var(--accent, #38bdf8); font-weight:600;"></div>
-                        <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:0.78rem;" onclick="DashboardHeatingTab.openPowerConfigModal('ac')">⚙️ Klímák / Becslés beállítása</button>
+                        <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:0.78rem;" onclick="DashboardHeatingTab.openPowerConfigModal('electric')">⚙️ Klímák & Elektromos beállítása</button>
                     </div>
                 </div>
                 <div style="overflow-x:auto;">
@@ -368,6 +369,24 @@ window.DashboardHeatingTab = (() => {
         return html;
     }
 
+    function buildLevelEntityOptions(candidates, selectedEid) {
+        const cur = String(selectedEid || "").trim();
+        let html = `<option value="" ${!cur ? "selected" : ""}>— Automatikus (párosított / termosztát) —</option>`;
+        let found = !cur;
+        (candidates || []).forEach(c => {
+            const eid = String(c.entity_id || "");
+            const isSel = eid === cur;
+            if (isSel) found = true;
+            const optsTxt = Array.isArray(c.options) && c.options.length > 0 ? ` [${c.options.join("/")}]` : "";
+            const stTxt = c.state ? ` • akt: ${c.state}` : "";
+            html += `<option value="${esc(eid)}" ${isSel ? "selected" : ""}>${esc(c.friendly_name)}${esc(optsTxt)}${esc(stTxt)}</option>`;
+        });
+        if (cur && !found) {
+            html += `<option value="${esc(cur)}" selected>${esc(cur)} (mentett)</option>`;
+        }
+        return html;
+    }
+
     function buildPowerConfigFormHtml(cfg, prefix) {
         const est = (cfg && cfg.estimation_settings) || {
             default_ac_scop: 3.6,
@@ -379,6 +398,8 @@ window.DashboardHeatingTab = (() => {
         };
         const fancoils = (cfg && Array.isArray(cfg.fancoils)) ? cfg.fancoils : [];
         const acUnits = (cfg && Array.isArray(cfg.ac_units)) ? cfg.ac_units : [];
+        const elecUnits = (cfg && Array.isArray(cfg.electric_units)) ? cfg.electric_units : [];
+        const levelCandidates = (cfg && Array.isArray(cfg.level_entity_candidates)) ? cfg.level_entity_candidates : [];
         const baseStatus = (cfg && cfg.base_load_status) || {
             house_load_online: false,
             live_house_load_w: null,
@@ -458,6 +479,48 @@ window.DashboardHeatingTab = (() => {
             }).join("")
             : `<tr><td colspan="5" style="padding:10px; color:var(--muted);">Nincs még helyiséghez rendelt klímaegység.</td></tr>`;
 
+        const elecRows = elecUnits.length > 0
+            ? elecUnits.map(el => {
+                const meterList = Array.isArray(el.measured_entity_ids) ? el.measured_entity_ids.join(", ") : "";
+                let statusBadge = "";
+                if (el.has_power_meter) {
+                    statusBadge = `<div style="margin-top:4px;"><span class="badge badge-central" style="font-size:0.71rem;" title="${esc(meterList)}">🟢 Valós HA mérő aktív (felülírja)</span></div>`;
+                } else if (el.detected_level !== null && el.detected_level !== undefined) {
+                    const srcTxt = el.detected_level_source === "ha_level_entity" ? "HA segédentitás" : "Termosztát fan_mode";
+                    statusBadge = `<div style="margin-top:4px;"><span class="badge" style="font-size:0.71rem;" title="${esc(el.detected_level_entity_id || "")}">🎚️ Élő fokozat: ${el.detected_level}. (${srcTxt})</span></div>`;
+                }
+                return `
+                    <tr style="border-bottom:1px solid rgba(148,163,184,0.15);">
+                        <td style="padding:7px; font-weight:600; min-width:140px;">
+                            ${esc(el.room_name)} — ${esc(el.name)}
+                            <div style="font-size:0.74rem; color:var(--muted);">Egység #${el.link_id} • névl. ${fmtNum(el.nominal_kw, 2, " kW")}</div>
+                            ${statusBadge}
+                        </td>
+                        <td style="padding:7px;">
+                            <select id="${prefix}-el-${el.link_id}-eid" style="padding:5px 7px; max-width:230px; font-size:0.8rem;">
+                                ${buildLevelEntityOptions(levelCandidates, el.level_entity_id)}
+                            </select>
+                        </td>
+                        <td style="padding:7px;">
+                            <input id="${prefix}-el-${el.link_id}-l1" type="number" step="50" min="0" max="20000" value="${el.level1_w || 0}" placeholder="1000" style="width:70px; padding:5px 6px;" title="1. fokozat teljesítménye (W)" />
+                        </td>
+                        <td style="padding:7px;">
+                            <input id="${prefix}-el-${el.link_id}-l2" type="number" step="50" min="0" max="20000" value="${el.level2_w || 0}" placeholder="2000" style="width:70px; padding:5px 6px;" title="2. fokozat teljesítménye (W)" />
+                        </td>
+                        <td style="padding:7px;">
+                            <input id="${prefix}-el-${el.link_id}-l3" type="number" step="50" min="0" max="20000" value="${el.level3_w || 0}" placeholder="0" style="width:66px; padding:5px 6px;" title="3. fokozat teljesítménye (W, opcionális)" />
+                        </td>
+                        <td style="padding:7px;">
+                            <input id="${prefix}-el-${el.link_id}-man" type="number" step="50" min="0" max="20000" value="${el.manual_w || 0}" placeholder="0" style="width:70px; padding:5px 6px;" title="Manuális fix W (tartalék, 0 = névleges kW; élő fokozat felülírja)" />
+                        </td>
+                        <td style="padding:7px; text-align:right;">
+                            <button type="button" class="btn" style="padding:5px 10px; font-size:0.78rem;" onclick="DashboardHeatingTab.saveElectricUnitFromUi('${prefix}', ${el.link_id})">💾 Mentés</button>
+                        </td>
+                    </tr>
+                `;
+            }).join("")
+            : `<tr><td colspan="7" style="padding:10px; color:var(--muted);">Nincs még helyiséghez rendelt direkt elektromos fűtés (befújó, infrapanel, konvektor).</td></tr>`;
+
         let baseInfoHtml = "";
         if (!baseNeeded) {
             baseInfoHtml = `
@@ -531,11 +594,33 @@ window.DashboardHeatingTab = (() => {
                 </div>
             </div>
 
+            <div style="padding-top:14px; margin-bottom:18px; border-top:1px solid var(--border);">
+                <h3 style="margin:0 0 6px 0; font-size:0.98rem;">⚡ Elektromos Fűtések – Fokozatok & Segédentitás (Befújók, Konvektorok)</h3>
+                <div style="font-size:0.78rem; color:var(--muted); margin-bottom:10px;">
+                    Prioritás bekapcsolt/fűtő termosztátnál: <strong>1. Valós HA wattmérő</strong> → <strong>2. Fokozat segédentitás (pl. <code>select.*</code>) + megadott fokozat W</strong> (automatikusan felülírja a manuális/névleges értéket!) → <strong>3. Manuális W</strong> → <strong>4. Névleges kW (100%)</strong>.
+                </div>
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; font-size:0.83rem;">
+                        <thead>
+                            <tr style="border-bottom:1px solid var(--border); text-align:left; color:var(--muted);">
+                                <th style="padding:7px;">Helyiség / Eszköz</th>
+                                <th style="padding:7px;">Fokozat segédentitás</th>
+                                <th style="padding:7px;">1. fok. (W)</th>
+                                <th style="padding:7px;">2. fok. (W)</th>
+                                <th style="padding:7px;">3. fok. (W)</th>
+                                <th style="padding:7px;">Manuális (W)</th>
+                                <th style="padding:7px; text-align:right;">Művelet</th>
+                            </tr>
+                        </thead>
+                        <tbody>${elecRows}</tbody>
+                    </table>
+                </div>
+            </div>
+
             <div style="padding-top:14px; border-top:1px solid var(--border); ${baseNeeded ? "" : "opacity:0.65;"}">
-                <h3 style="margin:0 0 6px 0; font-size:0.98rem;">⚡ Nem fűtési háttérfogyasztás (levonás a házmérőből) & Elektromos fűtések</h3>
+                <h3 style="margin:0 0 6px 0; font-size:0.98rem;">🏠 Nem fűtési háttérfogyasztás (levonás a házmérőből)</h3>
                 <div style="font-size:0.78rem; color:var(--muted); margin-bottom:10px;">
                     A <strong>SCOP + Házfogyasztás korlát</strong> módhoz a rendszer levonja a házmérőből a fűtésmentes háttérterhelést (hűtő, router, készenlét) és az ismert fűtéseket.
-                    Minden egyéb direkt elektromos fűtőegység (infrapanel, konvektor stb., a fancoilok kivételével) bekapcsoláskor fixen a <strong>100%-os névleges teljesítményével</strong> számol — ha saját HA mérőt kap, az írja felül.
                 </div>
                 ${baseInfoHtml}
                 <div style="display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:12px;">
@@ -607,9 +692,9 @@ window.DashboardHeatingTab = (() => {
         });
 
         modal.innerHTML = `
-            <div class="card" style="width:100%; max-width:900px; max-height:90vh; overflow-y:auto; margin:0; padding:20px;">
+            <div class="card" style="width:100%; max-width:980px; max-height:90vh; overflow-y:auto; margin:0; padding:20px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border);">
-                    <h2 style="margin:0; border:none; padding:0;">⚙️ Fancoil Fokozatok & Klímák Fogyasztás-számítása</h2>
+                    <h2 style="margin:0; border:none; padding:0;">⚙️ Fancoil, Klíma & Elektromos Fűtés Fogyasztás-beállítások</h2>
                     <button type="button" class="btn btn-secondary" style="padding:4px 10px;" onclick="DashboardHeatingTab.closePowerConfigModal()">✕</button>
                 </div>
                 <div id="ht-power-config-modal-body">⏳ Betöltés...</div>
@@ -632,6 +717,9 @@ window.DashboardHeatingTab = (() => {
             }
             if (focusSection === "ac" && cfg.ac_units && cfg.ac_units.length > 0) {
                 const firstSel = document.getElementById(`htmodal-ac-${cfg.ac_units[0].link_id}-mode`);
+                if (firstSel) firstSel.focus();
+            } else if (focusSection === "electric" && cfg.electric_units && cfg.electric_units.length > 0) {
+                const firstSel = document.getElementById(`htmodal-el-${cfg.electric_units[0].link_id}-eid`);
                 if (firstSel) firstSel.focus();
             }
         } catch (err) {
@@ -695,6 +783,30 @@ window.DashboardHeatingTab = (() => {
         await refresh();
     }
 
+    async function saveElectricUnitFromUi(prefix, linkId) {
+        const eidEl = document.getElementById(`${prefix}-el-${linkId}-eid`);
+        const payload = {
+            level_entity_id: eidEl ? String(eidEl.value || "").trim() : "",
+            level1_w: Math.max(0, parseNumInput(`${prefix}-el-${linkId}-l1`, 0)),
+            level2_w: Math.max(0, parseNumInput(`${prefix}-el-${linkId}-l2`, 0)),
+            level3_w: Math.max(0, parseNumInput(`${prefix}-el-${linkId}-l3`, 0)),
+            manual_w: Math.max(0, parseNumInput(`${prefix}-el-${linkId}-man`, 0)),
+        };
+
+        const res = await fetch(`/api/dashboard/heating/power-config/electric/${linkId}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+            notify("❌ Hiba az elektromos fűtés fokozatainak mentésekor!");
+            return;
+        }
+        notify(`✅ Elektromos fűtés (#${linkId}) mentve (1.: ${payload.level1_w} W, 2.: ${payload.level2_w} W).`);
+        await syncAllPowerConfigViews();
+        await refresh();
+    }
+
     async function saveEstimationFromUi(prefix) {
         const curEst = (lastPowerConfig && lastPowerConfig.estimation_settings) || {};
         const modeEl = document.getElementById(`${prefix}-est-basemode`);
@@ -742,7 +854,6 @@ window.DashboardHeatingTab = (() => {
         }
         notify(circuitIndex ? `✅ Hőleadó hozzárendelve: ${circuitIndex}. kör.` : "✅ Osztó-gyűjtő kör-hozzárendelés törölve.");
 
-        // Szinkronizáljuk az összes azonos data-room-emitter-id választót
         document.querySelectorAll(`.ht-manifold-select[data-room-emitter-id="${roomEmitterId}"]`).forEach(sel => {
             sel.value = circuitIndex ? String(circuitIndex) : "0";
         });
@@ -792,7 +903,7 @@ window.DashboardHeatingTab = (() => {
             card.className = "card";
             card.style.marginTop = "16px";
             card.innerHTML = `
-                <h2 style="margin:0 0 12px 0; border:none; padding:0;">⚡ Fancoil Fokozatok & Klímák Fogyasztás-számítása</h2>
+                <h2 style="margin:0 0 12px 0; border:none; padding:0;">⚡ Fancoil, Klíma & Elektromos Fűtés Fogyasztás-számítása</h2>
                 <div id="ht-settings-power-body">⏳ Beállítások betöltése...</div>
             `;
             anchorCard.insertAdjacentElement("afterend", card);
@@ -819,7 +930,6 @@ window.DashboardHeatingTab = (() => {
         const settingsView = document.getElementById("view-settings");
         if (!settingsView) return;
 
-        // Megkeressük a „Helyiségek definiálása” kártyát
         let roomsSectionCard = null;
         const headings = Array.from(settingsView.querySelectorAll("h1, h2, h3, h4"));
         for (const h of headings) {
@@ -840,7 +950,6 @@ window.DashboardHeatingTab = (() => {
 
         const existingFallback = document.getElementById("ht-rooms-manifold-fallback");
         if (!mData || !mData.has_manifold || !Array.isArray(mData.circuits) || mData.circuits.length === 0) {
-            // Ha nincs osztó-gyűjtő, ne jelenjen meg semmilyen körválasztó
             roomsSectionCard.querySelectorAll(".ht-manifold-inline-wrap").forEach(el => el.remove());
             if (existingFallback) existingFallback.remove();
             return;
@@ -862,13 +971,11 @@ window.DashboardHeatingTab = (() => {
 
         const matchedIds = new Set();
 
-        // Megkeressük a szobablokkokat, amelyek tartalmazzák a HŐLEADÓK szekciót
         const allCandidates = Array.from(roomsSectionCard.querySelectorAll("div, section"));
         const roomCards = allCandidates.filter(el => {
             if (el === roomsSectionCard) return false;
             const txt = el.textContent || "";
             if (!txt.includes("Alapterület:") || !txt.toUpperCase().includes("HŐLEADÓK")) return false;
-            // Csak a legbelső (egy szobát reprezentáló) konténereket vesszük
             return !Array.from(el.children).some(ch => {
                 const ct = ch.textContent || "";
                 return ct.includes("Alapterület:") && ct.toUpperCase().includes("HŐLEADÓK");
@@ -886,7 +993,6 @@ window.DashboardHeatingTab = (() => {
             const roomEms = emittersByRoom.get(rKey) || [];
             if (roomEms.length === 0) return;
 
-            // Megkeressük a HŐLEADÓK oszlopot a szobakártyán belül
             const headerEl = Array.from(rCard.querySelectorAll("*")).find(el => {
                 if (el.children.length > 2) return false;
                 const t = (el.textContent || "").trim().toUpperCase();
@@ -905,7 +1011,6 @@ window.DashboardHeatingTab = (() => {
                     return;
                 }
 
-                // Megkeressük a hőleadó sort (benne a név és Törlés gomb)
                 const emNameLow = String(em.name || "").trim().toLowerCase();
                 const rowCandidates = Array.from(emCol.querySelectorAll("div, li")).filter(el => {
                     if (usedRows.has(el)) return false;
@@ -913,7 +1018,6 @@ window.DashboardHeatingTab = (() => {
                     if (!t.includes(emNameLow)) return false;
                     const delBtn = Array.from(el.querySelectorAll("button")).find(b => (b.textContent || "").trim().toLowerCase() === "törlés");
                     if (!delBtn) return false;
-                    // Ne válasszunk szülő-listát, csak a legbelső sort
                     return !Array.from(el.children).some(ch => (ch.textContent || "").toLowerCase().includes(emNameLow) && ch.querySelector("button"));
                 });
 
@@ -946,7 +1050,6 @@ window.DashboardHeatingTab = (() => {
             });
         });
 
-        // Ha bármelyik vízoldali hőleadó nem kapott inline választót, mutassuk a teljes táblázatos kártyát alatta
         if (matchedIds.size < emitters.length) {
             let fbCard = existingFallback;
             if (!fbCard) {
@@ -1184,7 +1287,7 @@ window.DashboardHeatingTab = (() => {
                 : `<span style="font-size:0.82rem; color:var(--muted);">Nincs külön kazán/szivattyú/relé entitás hozzárendelve.</span>`;
         }
 
-        // 3. TÁBLÁZAT 1: Vízoldali hőleadók (osztó-gyűjtő kör oszloppal, ha van osztó-gyűjtő)
+        // 3. TÁBLÁZAT 1: Vízoldali hőleadók
         const totEl = document.getElementById("ht-emitters-totals");
         if (totEl) {
             totEl.textContent = `Aktív: ${fmtNum(em.active_total_kw, 2, " kW")} • Nyugalmi: ${fmtNum(em.passive_total_kw, 2, " kW")} • Összesen: ${fmtNum(em.combined_total_kw, 2, " kW")}`;
@@ -1293,12 +1396,15 @@ window.DashboardHeatingTab = (() => {
                         ? `${Math.round(elecW)} W <span style="font-weight:400; color:var(--muted);">(${fmtNum(elecKw, 2, " kW")})</span>`
                         : "0 W";
                     const srcCls = g.has_power_meter || g.is_heating ? "badge badge-central" : "badge";
+                    const lvlHint = (g.kind === "electric" && g.active_level)
+                        ? ` <span style="font-size:0.75rem; color:var(--muted);">(${g.active_level}. fok.)</span>`
+                        : "";
 
                     return `
                         <tr style="border-bottom:1px solid rgba(148,163,184,0.15);">
                             <td style="padding:8px; font-weight:600;">${esc(g.room_name)}</td>
                             <td style="padding:8px;">${esc(g.name)} <span style="font-size:0.76rem; color:var(--muted);">(${esc(translateGenKind(g.kind))})</span></td>
-                            <td style="padding:8px;">${esc(translateGenState(g.state))}</td>
+                            <td style="padding:8px;">${esc(translateGenState(g.state))}${lvlHint}</td>
                             <td style="padding:8px;">${roomTempTxt}${tgtTxt}</td>
                             <td style="padding:8px; ${elecHighlight}">${elecTxt}</td>
                             <td style="padding:8px;">
@@ -1331,6 +1437,7 @@ window.DashboardHeatingTab = (() => {
         closePowerConfigModal,
         saveFancoilFromUi,
         saveAcUnitFromUi,
+        saveElectricUnitFromUi,
         saveEstimationFromUi,
         onBaseModeChange,
         saveManifoldLink,

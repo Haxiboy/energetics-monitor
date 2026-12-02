@@ -1,111 +1,87 @@
-# Energetics Monitor (`energy-analyzer`)
+# Energetics Monitor
 
-Saját otthoni energetikai elemző, fűtés-, puffertartály-, hőszivattyú- és napelem-monitorozó rendszer **Home Assistant** integrációval. A projekt egy Python **FastAPI** backendre, **SQLite** adatbázisra (`data/energy_analytics.db`), **C++** számítási és migrációs komponensekre, valamint egy moduláris webes kezelőfelületre épül.
+Home Assistant alapú épületenergetikai, fűtés-, puffer- és hőveszteség-elemző rendszer. Python **FastAPI** backendből, **SQLite** (`data/energy_analytics.db`) adattárból, natív **C++** elemzőmotorból (`engine/`), **Core Engine** feldolgozómodulokból (`core_engine/`) és böngészős **Web UI** felületből (`web_ui/`) épül fel.
 
-A rendszer célja, hogy az otthoni gépészet, az épületburok és a Home Assistant mérőentitásai alapján ne csak nyers fogyasztási értékeket mutasson, hanem összehasonlítható, érthető képet adjon a fűtési mixről, a hőleadók és hőtermelők szerepéről, a hőveszteségről, a napelemes megtérülésről és a rendszerszintű állapotról.
+---
 
-## Főbb funkciók és képességek
+## Főbb funkciók
 
-* **Gépészeti és fűtési rendszer modellezés:**
+* **Épület- és hőveszteség-modell:** helyiségenkénti és épületszintű hőveszteség-számítás, puffer- és fűtési körök állapota, valamint Dashboard, Elemzés, Megtérülés, Diagramok, HA Entitások, Beállítások és Rendszerbeállítások nézetek.
+* **Bővített nyílászáró- és szellőzés-modell:**
+  * Garázsajtók (`garage_door`) 4 altípussal (*tömörfa*, *hőszigetelt fa 40–45 mm PU/EPS*, *hőszigetelt kétszárnyú fa*, *vastagított fa 60+ mm*) és méretfüggő, peremveszteséggel korrigált $U$-értékkel.
+  * Keretanyagok (`PVC + Alumínium`, `Fa-Alumínium`) és üveg nélküli (`glazing_layers = 0`) kivitel támogatása.
+  * Egyedi üvegméret (szélesség × magasság / $\text{m}^2$) felületarányos $U$-számítással és élő előnézettel.
+  * Dupla nyílászárók (külső + belső falsík) soros hőellenállással (*zárt* vagy *enyhén szellőző* légrés) a nyílásfelület duplázása nélkül.
+  * Utólagos nyílászáró-szerkesztés (`✏️`) és nyitásérzékelők (`door_contact`) párosítása ajtókra, garázsajtókra és ablakokra szellőztetési hőveszteség-növekménnyel.
+* **Elektromos fűtések és befújók fokozat-követése:**
+  * Aktív hőigény-felismerés `hvac_action` nélküli termosztátoknál (`heat_cool`, `heat`, `auto` módban, ha a mért hőmérséklet a célhőmérséklet alatt van).
+  * `electric_heater_level` szerepkör (`select.*`, `input_select.*`, `number.*`, `input_number.*`) és fokozat-profil (`1. / 2. / 3. fokozat W` + manuális tartalék).
+  * Automatikus prioritási sorrend: **1. HA wattmérő → 2. Élő fokozat-segédentitás → 3. Manuális W → 4. Névleges teljesítmény (100%)**.
+* **GitHub Release önfrissítő és oldalsáv verziókártya:**
+  * Szerveroldali 15 perces gyorsítótáras ellenőrzés a `karolyia79/energetics-monitor` repó kiadásaira (`GET /api/system/update/check`).
+  * Kétállapotú, skin-kompatibilis oldalsáv-kártya (`ha_layout.js`): zöld állapot új release esetén (ugrás a **Rendszerbeállítások → Frissítés** fülre), sárga állapot naprakész rendszernél a verzióval és kiadási dátummal, kattintásra pedig formázott Markdown kiadási jegyzet felugró ablakkal.
+  * Git nélküli telepítés (`POST /api/system/update/apply`): automatikus SQLite biztonsági mentés (`data/backups/pre_update_*.db`), archívum-kicsomagolás a védett fájlok/mappák megőrzésével, `VERSION` frissítés, `requirements.txt` változás esetén `pip` frissítés, sémaszinkronizálás (`schema.json`) és `systemd` újraindítás.
 
-  * Központi és helyi hőtermelők kezelése (pl. vegyes- vagy fatüzelésű kazán, puffertartály, hőszivattyú, gázkazán, elektromos fűtés, klíma / fancoil rendszerek).
-
-  * Hőleadók (radiátorok, fancoilok, padló- és falfűtési körök), osztó-gyűjtő körök és térfogatáramok (`L/perc`) nyilvántartása.
-
-  * Fűtési mix és energiaáramlások követése a különböző hőforrások és mérési pontok között.
-
-* **Épületburok és helyiségszintű bontás:**
-
-  * Az ingatlan alapadatai (alapterület, belmagasság), falazat és szigetelések (homlokzat, födém, lábazat, padló) rögzítése becsült hőátbocsátási tényezőkkel (`U`-érték).
-
-  * Nyílászáró típusok definiálása és helyiségenkénti kiosztása (nyílászárók, hőleadók és helyi hőtermelők helyiségszinten).
-
-* **Napenergia és akkumulátoros energiatárolás:**
-
-  * Napelemes mező paraméterei (`kWp`, dőlésszög, sztringek), inverter adatok (fázisok, hibrid / on-grid / off-grid mód) és akkumulátor bank (`kWh`, feszültségrendszer, min. `SoC`, `SoH`).
-
-  * Megtérülési és energetikai összefüggések vizsgálata a külön **Megtérülés** és **Diagramok** nézetekben.
-
-* **Home Assistant kapcsolat és entitáscsoportosítás:**
-
-  * Kapcsolódás a Home Assistant REST API-jához URL és Long-Lived Access Token segítségével.
-
-  * Entitások csoportosítása és hozzárendelése úgy, hogy a különböző fogyasztás- és állapotmérő entitások ne keveredjenek össze (például a fancoilok és a helyi klímák entitásai külön kezelhetők).
-
-* **Moduláris webes UI és 5 téma (skin):**
-
-  * Külön nézetek: **Dashboard**, **Elemzés**, **Megtérülés**, **Diagramok**, **HA Entitások**, **Beállítások** és **Rendszerbeállítások**.
-
-  * Váltható skinek: **HA**, **Dark**, **Light**, **Sharp** és **High-Tech**.
-
-* **Karbantartás és beépített diagnosztika:**
-
-  * A **Rendszerbeállítások** alatt elérhető az SQLite adatbázis séma-szinkronizálása (`data/schema.json` alapján), biztonsági mentés készítése, `VACUUM` tömörítés, beépített terminál és a hibaorientált rendszernapló (`data/system.log`).
-
-## Hogyan működik a rendszer?
-
-A működés négy fő rétegre bontható:
-
-1. **Adatgyűjtés és Home Assistant integráció (`web_ui` + `core_engine`):**
-   A backend a beállított Home Assistant URL és token segítségével éri el a Home Assistant entitásait és állapotait. A felhasználó a **HA Entitások** felületen csoportosítja és párosítja a releváns szenzorokat (teljesítmény-, energia-, hőmérséklet- és állapotentitásokat) a rendszer belső modelljéhez.
-
-2. **Épület-, gépészet- és energia-modell (`data/schema.json` + SQLite):**
-   A konfiguráció és a feldolgozott adatok SQLite adatbázisban (`data/energy_analytics.db`, amely a `.gitignore` miatt nincs a repóban) tárolódnak, a táblák és struktúra alapját pedig a `data/schema.json` adja. A **Beállítások** nézetben rögzített épület-, szigetelés-, nyílászáró-, gépészeti és napelemes paraméterek adják azt a kontextust, amelyhez a rendszer a mért értékeket viszonyítja.
-
-3. **Számítási és elemző réteg (`core_engine` + `engine`):**
-   A `core_engine` modulok végzik a paraméterezést, kalibrálást, energetikai összevonásokat, megtérülési és elemzési számításokat, míg az `engine/` könyvtár a C++ oldali fejléceket (`db_migrator.hpp`, `logger.hpp`) és motor-komponenseket foglalja össze.
-
-4. **Webes megjelenítés (`web_ui/static`):**
-   A FastAPI kiszolgálja a REST API végpontokat és a böngészőben futó moduláris frontendet (`index.html`, nézetspecifikus JS fájlok, `ha_theme.css` és partial sablonok). A nézetek között gyorsan lehet váltani, a kiválasztott skin pedig az egész felület megjelenését igazítja.
+---
 
 ## Projektstruktúra
 
-```
+```text
 energetics-monitor/
-├── core_engine/          # Energetikai számítások, kalibrálás, elemző és riport-logika
-├── data/                 # Adatbázis-séma (schema.json); a futásidejű .db, .log és backup
-├── engine/               # C++ motor fejlécek (db_migrator.hpp, logger.hpp) és komponensek
-├── web_ui/               # FastAPI alkalmazás, API route-ok és statikus webes felület
-│   └── static/           # index.html, ha_theme.css, JS modulok
-├── .gitignore            # Futásidejű adatok, virtuális környezetek
-├── README.md             # Dokumentáció
-└── requirements.txt      # Python függőségek listája
-
+├── VERSION                        # Aktuális telepített verzió (pl. v0.1.2)
+├── requirements.txt               # Python függőségek
+├── core_engine/                   # Háttérmintavételezés, HA feldolgozás, fűtésfizika, kalibrálás
+├── engine/                        # C++ komponensek (pl. db_migrator.hpp, logger.hpp)
+├── data/
+│   ├── schema.json                # SQLite sémadefiníció
+│   ├── energy_analytics.db        # SQLite adatbázis (a .gitignore-ban védve)
+│   └── backups/                   # Automatikus és kézi mentések (a .gitignore-ban védve)
+└── web_ui/
+    ├── app.py                     # FastAPI alkalmazás és route-ok
+    ├── db_migrator.py             # Sémaszinkronizálás a schema.json alapján
+    ├── system_update_routes.py    # GitHub Release ellenőrzés és önfrissítés
+    ├── dashboard/                 # Dashboard, fűtés, helyiségek, napelem, diagramok, elemzés, ROI, PDF
+    └── static/                    # HTML, CSS, JS (beleértve ha_layout.js-t)
 ```
 
-## Telepítés és indítás
+---
 
-### 1. Repó klónozása
+## Telepítés Linuxon (`systemd` szolgáltatásként)
 
+### 1. Rendszerfüggőségek és projekt elhelyezése
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-pip python3-venv build-essential curl
+mkdir -p ~/energy-analyzer
+cd ~/energy-analyzer
 ```
-git clone https://github.com/karolyia79/energetics-monitor.git
-cd energetics-monitor
 
+Másold be a projekt fájljait a `~/energy-analyzer` könyvtárba, és állítsd be a kiindulási `VERSION` fájlt:
+
+```bash
+echo "v0.1.2" > ~/energy-analyzer/VERSION
 ```
 
-### 2. Virtuális környezet létrehozása és függőségek telepítése
+### 2. Python virtuális környezet és csomagok
 
-Mindig külön virtuális környezetet (`venv`) érdemes használni, hogy a csomagok ne keveredjenek a rendszer többi Python projektjével.
-
-**Linux (pl. Debian / Ubuntu / Proxmox LXC):**
-
-```
+```bash
+cd ~/energy-analyzer
 python3 -m venv venv
 source venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
-
 ```
 
-**Windows (PowerShell):**
+### 3. `systemd` szolgáltatás létrehozása és indítása
 
-```
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
+Hozd létre az `/etc/systemd/system/energetics-monitor.service` fájlt (a `Restart=always` és `RestartSec=5` beállítások teszik lehetővé a frissítés utáni tiszta újraindulást):
 
-```
+```ini
+[Unit]
+Description=Energetics Monitor FastAPI Service
+After=network-online.target
+Wants=network-online.target
 
 ### 3. Alkalmazás indítása
 
@@ -114,93 +90,30 @@ A virtuális környezet aktiválása után indítsd el a FastAPI szervert (`uvic
 ```
 uvicorn web_ui.app:app --host 127.0.0.1 --port 8080
 
+[Install]
+WantedBy=multi-user.target
 ```
 
-* A `--host 127.0.0.1` csak a saját gépről engedi elérni a felületet. Ez a biztonságos alapértelmezés.
+Engedélyezd és indítsd el a szolgáltatást:
 
-* A `--port 8080` alapértelmezett portot igény szerint más szabad portra cserélheted.
-
-* Megnyitás böngészőben: `http://localhost:8080`.
-
-### 4. Elérés a helyi hálózatról (biztonsági beállítások)
-
-Ha a felületet más gépről (vagy Home Assistant `iframe`-ből) is el akarod érni, `--host 0.0.0.0`-val indítsd, de **előtte kapcsold be a jelszavas védelmet**. Enélkül bárki a hálózaton módosíthatja vagy törölheti az adatbázist, és hozzáférhet a Home Assistant kapcsolathoz.
-
-A védelmet környezeti változókkal lehet beállítani:
-
-| Változó | Jelentés |
-| --- | --- |
-| `ENERGY_UI_PASSWORD` | Ha be van állítva, minden kéréshez HTTP Basic hitelesítés kell (a böngésző bekéri). |
-| `ENERGY_UI_USER` | Felhasználónév a hitelesítéshez (alapértelmezés: `admin`). |
-| `ENERGY_ALLOWED_HOSTS` | Vesszővel elválasztott hosztlista (pl. `localhost,127.0.0.1,192.168.1.10`). Más `Host` fejlécű kérést nem szolgál ki (DNS-rebinding elleni védelem). |
-| `ENERGY_ENABLE_TERMINAL` | `1` esetén engedélyezi a beépített terminált. **Alapból tiltva**, mert tetszőleges parancsot futtat a gépen. |
-
-Példa (PowerShell):
-
-```
-$env:ENERGY_UI_PASSWORD = "eros-jelszo"
-$env:ENERGY_ALLOWED_HOSTS = "localhost,127.0.0.1,192.168.1.10"
-uvicorn web_ui.app:app --host 0.0.0.0 --port 8080
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now energetics-monitor.service
+systemctl is-active energetics-monitor.service
 ```
 
-* A Home Assistant tokent a szerver nem adja vissza a felületnek. Mentés után a mező üres marad, és csak csere esetén kell újat beírni.
+A felület ezután a `http://<szerver-ip>:8080` címen érhető el.
 
-* **Home Assistant beágyazás:** a felület könnyen megjeleníthető Home Assistantban is (pl. beágyazott nézetben / `iframe` / `panel_iframe` megoldással), így egy helyen érhető el az okosotthonnal.
+---
 
-## Részletes konfigurálási útmutató
+## Első beállítás és üzemeltetés
 
-Az első indítás után (üres / friss adatbázissal) érdemes az alábbi sorrendben felépíteni a konfigurációt:
+1. **Home Assistant kapcsolat:** nyisd meg a webes felületet, és a **HA Entitások** / **Beállítások** nézetekben add meg a Home Assistant elérhetőségét és hozzáférési tokenjét, majd rendeld hozzá a hőmérséklet-, fogyasztás-, nyitásérzékelő (`door_contact`) és fokozat-segéd (`electric_heater_level`) entitásokat.
+2. **Helyiségek és nyílászárók:** hozd létre a helyiségeket, rögzítsd a nyílászárókat (beleértve a garázsajtókat, egyedi üvegméretet és dupla nyílászárókat), és párosítsd a nyitásérzékelőket.
+3. **Elektromos fűtések:** a **Dashboard → Fűtés → Klímák & Elektromos beállítása** ablakban állítsd be a fokozat-segédentitást, a fokozatteljesítményeket (`1. / 2. / 3. fokozat W`) és a tartalék értékeket.
+4. **Frissítések kezelése:**
+   * A **Rendszerbeállítások → Frissítés** fülön kézzel is indítható ellenőrzés (`?force=1`) és egykattintásos frissítés.
+   * Frissítés előtt a rendszer SQLite mentést készít a `data/backups/pre_update_*.db` fájlba, miközben megőrzi az adatbázist, a mentéseket, a naplókat és a `venv` környezetet.
+   * Böngészőben statikus `.js` / `.css` változás után nyomj **`Ctrl + F5`**-öt a gyorsítótár frissítéséhez.
 
-### 1. Home Assistant kapcsolat és entitások (**HA Entitások** fül)
-
-1. Add meg a **Home Assistant URL**-t (például `http://homeassistant.local:8123`).
-
-2. Hozz létre egy **Long-Lived Access Token**-t a Home Assistant felhasználói profilodban (*Profil → Biztonság → Hosszú élettartamú hozzáférési tokenek*), és másold be a token mezőbe.
-
-3. Töltsd le / frissítsd az entitáslistát, majd csoportosítsd és rendeld hozzá a releváns mérő- és vezérlőentitásokat. Ügyelj arra, hogy a különböző fogyasztásmérők és eszközök ne kerüljenek véletlenül rossz csoportba.
-
-### 2. Épület és helyiségek (**Beállítások → Épület & Helyiségek** fül)
-
-1. Töltsd ki az épület alapadatait (cím / azonosító, teljes fűtött alapterület `m²`, belmagasság `m`), majd mentsd el.
-
-2. Hozd létre a helyiségeket (`Nappali`, `Hálószoba`, `Gyerekszoba`, stb.) a hozzájuk tartozó alapterülettel.
-
-3. A **Hővisszatartás** és **Épületgépészet** füleken felvett elemeket ezután helyiségenként tudod darabszámmal hozzárendelni.
-
-### 3. Hővisszatartás: szigetelés és nyílászárók (**Beállítások → Hővisszatartás** fül)
-
-1. **Falazat, Födém & Aljzat szigetelés:** add meg a fő falazat anyagát és vastagságát, a homlokzati szigetelés típusát és vastagságát, a födém szerkezetét és szigetelését, valamint a lábazati és padló alatti szigetelés vastagságát. A felület élő előnézetben becsült `U`-értékeket mutat a megadott adatok alapján.
-
-2. **Nyílászárók:** rögzítsd a különböző ablak- és ajtótípusokat (méret, keretanyag, üvegezés rétegszáma, gáz/bevonat), majd oszd ki őket a helyiségekre.
-
-### 4. Épületgépészet (**Beállítások → Épületgépészet** fül)
-
-1. **Hőleadók:** vedd fel a radiátorokat, fancoilokat, padló- vagy falfűtési köröket névleges teljesítménnyel (`kW`) és jellemzőkkel.
-
-2. **Hőtermelők:** rögzítsd a hőtermelőket (kazánok, hőszivattyúk, klímák, elektromos fűtések), megadva a hatáskört (helyiséghez kötött vagy központi), a teljesítményt és ahol releváns, a `SCOP` értéket vagy a hatásfokot (`%`).
-
-3. **Egyéb HVAC komponensek:** add meg a hidraulikai és gépészeti elemeket (pl. puffertartály térfogata literben, osztó-gyűjtő körök és térfogatáramok `L/perc`, hőcserélők, keringető szivattyúk).
-
-### 5. Napenergia és akkumulátor (**Beállítások → Napenergia & Akkumulátor** fül)
-
-1. Add meg a napelemes rendszer adatait (`kWp`, dőlésszög, sztringek száma).
-
-2. Állítsd be az inverter névleges teljesítményét, fázisszámát és üzemmódját.
-
-3. Ha van akkumulátoros energiatároló, rögzítsd a kapacitását (`kWh`), feszültségrendszerét, a minimális `SoC` küszöböt és az egészségi állapotot (`SoH`).
-
-### 6. Adatbázis és naplók karbantartása (**Rendszerbeállítások** fül)
-
-* **Adatbázis műveletek:** itt tudod szinkronizálni az adatbázis sémáját a `data/schema.json` alapján, biztonsági mentést készíteni (`data/backups/`), vagy `VACUUM` művelettel karbantartani az SQLite fájlt.
-
-* **Terminál és Hibanapló:** gyors parancsok futtatására és a `data/system.log` tartalmának szűrésére szolgál (hibák, figyelmeztetések, források).
-
-## Adatvédelem, biztonság és repó-tisztaság
-
-A repó szándékosan **szűz állapotban** van tartva:
-
-* Nem tartalmaz valódi Home Assistant Long-Lived Access Tokeneket, belső hálózati IP-címeket, személyes adatokat vagy saját futásidejű mérési adatbázist.
-
-* A `.gitignore` kizárja többek között a `venv/` / `.venv/` könyvtárakat, a `__pycache__/` és `*.pyc` fájlokat, a `data/*.db*` adatbázisfájlokat, a `data/*.log` naplókat, a `data/backups/` mentéseket, a generált `*.pdf` riportokat és a helyi `.env` fájlokat.
-
-Ha egy meglévő éles példányról készítesz frissítést a GitHubos repóba, mindig külön, tiszta munkamásolaton dolgozz, és a commit előtt ellenőrizd a `git status` kimenetét, hogy semmilyen érzékeny vagy futásidejű fájl ne kerüljön be.
+---

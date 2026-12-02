@@ -1,7 +1,7 @@
 import sqlite3
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from core_engine.heating_physics import (
     compute_auto_house_base_load,
@@ -12,9 +12,11 @@ from core_engine.heating_physics import (
     compute_local_generators_power,
     ensure_hvac_power_tables,
     get_ac_unit_specs_map,
+    get_electric_heater_specs_map,
     get_emitter_manifold_map,
     get_fancoil_fan_specs_map,
     get_hvac_estimation_settings,
+    parse_heater_level_token,
 )
 from core_engine.param_calibrator import (
     DB_PATH,
@@ -23,7 +25,7 @@ from core_engine.param_calibrator import (
     resolve_operational_thresholds,
     run_full_calibration,
 )
-from web_ui.dashboard.common import load_dashboard_context, safe_float
+from web_ui.dashboard.common import _fetch_ha_states_map, load_dashboard_context, safe_float
 from web_ui.entity_grouping_routes import ensure_entity_grouping_schema
 
 _LAST_SNAPSHOT_TS = 0.0
@@ -162,14 +164,25 @@ def _is_contact_open(item: Dict[str, Any]) -> bool:
 
 
 def _is_climate_heating(item: Dict[str, Any]) -> bool:
-    """Csak akkor igaz, ha a termosztát vagy kapcsoló ténylegesen fűt/aktív."""
+    """
+    Csak akkor igaz, ha a termosztát vagy kapcsoló ténylegesen fűt/hőt kér.
+    Ha nincs hvac_action attribútum (pl. Tuya heat_cool/heat fűtőtest), a state + (aktuális < cél) alapján dönt.
+    """
     st = str(item.get("state") or "").strip().lower()
     attrs = item.get("attributes") or {}
     hvac_act = str(attrs.get("hvac_action") or "").strip().lower()
 
     if hvac_act:
         return hvac_act == "heating"
-    return st in ("heating", "on", "true", "1")
+    if st in ("heating", "on", "true", "1"):
+        return True
+    if st in ("heat", "heat_cool", "auto"):
+        cur_t = safe_float(attrs.get("current_temperature"))
+        tgt_t = safe_float(attrs.get("temperature"))
+        if cur_t is not None and tgt_t is not None:
+            return cur_t < tgt_t
+        return st in ("heat", "heat_cool")
+    return False
 
 
 def _climate_status_label(item: Dict[str, Any]) -> str:
@@ -178,6 +191,11 @@ def _climate_status_label(item: Dict[str, Any]) -> str:
     hvac_act = str(attrs.get("hvac_action") or "").strip().lower()
     if hvac_act:
         return hvac_act
+    if st in ("heat", "heat_cool", "auto"):
+        cur_t = safe_float(attrs.get("current_temperature"))
+        tgt_t = safe_float(attrs.get("temperature"))
+        if cur_t is not None and tgt_t is not None:
+            return "heating" if cur_t < tgt_t else "idle"
     return st or "unknown"
 
 
@@ -186,7 +204,7 @@ def _classify_generator_kind(gen_def: Dict[str, Any]) -> str:
         str(gen_def.get(k) or "")
         for k in ("generator_type", "category", "type", "name")
     ).lower()
-    if any(k in raw for k in ("infra", "konvektor", "convector", "befúj", "befuj", "elektromos", "electric", "yandia", "klarstein")):
+    if any(k in raw for k in ("infra", "konvektor", "convector", "befúj", "befuj", "elektromos", "electric", "yandia", "klarstein", "hősugárzó", "hosugarzo")):
         return "electric"
     if any(k in raw for k in ("kazán", "kazan", "boiler", "vegyes", "pellet")):
         return "boiler"
@@ -204,15 +222,76 @@ def _dedup_entities(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+def _detect_electric_heater_level(
+    configured_level_eid: str,
+    paired_entities: List[Dict[str, Any]],
+    ctrl_entities: List[Dict[str, Any]],
+    unlinked_room_level_ents: List[Dict[str, Any]],
+    all_ha_states: Dict[str, Dict[str, Any]],
+) -> Tuple[Optional[int], Optional[str], str]:
+    """
+    Feloldja egy elektromos hőtermelő aktuális fokozatát (1/2/3 vagy 0).
+    Sorrend:
+      1. Kifejezetten beállított segédentitás (level_entity_id a power-configból)
+      2. A hőtermelőhöz párosított electric_heater_level / select.* / number.* entitás
+      3. Helyiséghez rendelt, még nem párosított electric_heater_level entitás
+      4. A vezérlő climate.* entitás saját fan_mode / preset_mode attribútuma
+    Visszatérés: (level, entity_id, source_code)
+    """
+    cfg_eid = str(configured_level_eid or "").strip()
+    if cfg_eid:
+        st_obj = all_ha_states.get(cfg_eid)
+        if not st_obj:
+            for e in paired_entities + unlinked_room_level_ents:
+                if str(e.get("entity_id") or "") == cfg_eid:
+                    st_obj = e
+                    break
+        if st_obj:
+            raw_st = str(st_obj.get("state") or "").strip().lower()
+            if raw_st not in ("unknown", "unavailable", ""):
+                lvl = parse_heater_level_token(raw_st)
+                if lvl is not None:
+                    return lvl, cfg_eid, "ha_level_entity"
+
+    for ent in paired_entities:
+        eid = str(ent.get("entity_id") or "")
+        role = str(ent.get("role") or "").strip().lower()
+        if role == "electric_heater_level" or eid.lower().startswith(("select.", "input_select.", "number.", "input_number.")):
+            if ent.get("online", True):
+                lvl = parse_heater_level_token(ent.get("state"))
+                if lvl is not None:
+                    return lvl, eid, "ha_level_entity"
+
+    for ent in unlinked_room_level_ents:
+        if ent.get("online", True):
+            lvl = parse_heater_level_token(ent.get("state"))
+            if lvl is not None:
+                return lvl, str(ent.get("entity_id") or ""), "ha_level_entity"
+
+    for ent in ctrl_entities:
+        eid = str(ent.get("entity_id") or "")
+        if not eid.lower().startswith("climate.") or not ent.get("online", True):
+            continue
+        attrs = ent.get("attributes") or {}
+        for key in ("fan_mode", "fan_speed", "preset_mode", "heat_level", "level"):
+            lvl = parse_heater_level_token(attrs.get(key))
+            if lvl is not None and lvl > 0:
+                return lvl, eid, "climate_fan_mode"
+
+    return None, (cfg_eid or None), ""
+
+
 def _compute_contact_ventilation_boost_wk(
     contact_ent: Dict[str, Any],
     room_volume_m3: float,
     opening_def: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Kiszámítja a nyitott ablak vagy ajtó többlet szellőztetési hőveszteségét (W/K)."""
+    """Kiszámítja a nyitott ablak, ajtó vagy garázsajtó többlet szellőztetési hőveszteségét (W/K)."""
     is_open = _is_contact_open(contact_ent)
     role = str(contact_ent.get("role") or "")
-    is_door = role == "door_contact"
+    op_type = str((opening_def or {}).get("opening_type") or "").strip().lower()
+    is_garage_door = op_type in ("garage_door", "garage", "garázsajtó", "garazsajto")
+    is_door = (role == "door_contact") or (op_type == "door") or is_garage_door
     vol = max(12.0, float(room_volume_m3 or 35.0))
 
     label_text = " ".join(
@@ -223,21 +302,24 @@ def _compute_contact_ventilation_boost_wk(
             (opening_def or {}).get("name"),
             (opening_def or {}).get("opening_type"),
             (opening_def or {}).get("boundary"),
+            (opening_def or {}).get("note"),
         ]
     ).lower()
 
     is_interior_door = False
-    if is_door:
+    if is_door and not is_garage_door:
         if any(k in label_text for k in ("belső", "belso", "interior", "szobaajtó", "szobaajto", "fürdőajtó", "furdoajto")):
             is_interior_door = True
         elif opening_def and str(opening_def.get("boundary") or "").strip().lower() in ("interior", "heated", "internal"):
             is_interior_door = True
 
+    kind_str = "garage_door" if is_garage_door else ("door" if is_door else "window")
+
     if not is_open:
         return {
             "entity_id": contact_ent["entity_id"],
             "name": contact_ent.get("friendly_name") or contact_ent["entity_id"],
-            "kind": "door" if is_door else "window",
+            "kind": kind_str,
             "is_open": False,
             "is_interior": is_interior_door,
             "extra_vent_wk": 0.0,
@@ -247,11 +329,22 @@ def _compute_contact_ventilation_boost_wk(
     op_area = None
     if opening_def:
         op_area = safe_float(opening_def.get("area_m2"))
-        if op_area is None and opening_def.get("width_m") and opening_def.get("height_m"):
-            op_area = (safe_float(opening_def.get("width_m")) or 0.0) * (safe_float(opening_def.get("height_m")) or 0.0)
+        if op_area is None or op_area <= 0.0:
+            w_cm = safe_float(opening_def.get("width_cm"))
+            h_cm = safe_float(opening_def.get("height_cm"))
+            if w_cm and h_cm:
+                op_area = (w_cm / 100.0) * (h_cm / 100.0)
+            elif opening_def.get("width_m") and opening_def.get("height_m"):
+                op_area = (safe_float(opening_def.get("width_m")) or 0.0) * (safe_float(opening_def.get("height_m")) or 0.0)
 
     if is_interior_door:
         extra_wk = air_cap_wh_m3k * (0.4 * vol)
+    elif is_garage_door:
+        if op_area and op_area > 0.5:
+            eff_flow_m3h = min(8.5 * vol, max(3.5 * vol, 110.0 * op_area))
+            extra_wk = air_cap_wh_m3k * eff_flow_m3h
+        else:
+            extra_wk = air_cap_wh_m3k * (7.0 * vol)
     elif is_door:
         if op_area and op_area > 0.2:
             eff_flow_m3h = min(6.5 * vol, max(2.5 * vol, 95.0 * op_area))
@@ -268,7 +361,7 @@ def _compute_contact_ventilation_boost_wk(
     return {
         "entity_id": contact_ent["entity_id"],
         "name": contact_ent.get("friendly_name") or contact_ent["entity_id"],
-        "kind": "door" if is_door else "window",
+        "kind": kind_str,
         "is_open": True,
         "is_interior": is_interior_door,
         "extra_vent_wk": round(extra_wk, 2),
@@ -413,12 +506,17 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
         hvac_est_settings = get_hvac_estimation_settings(conn)
         fancoil_fan_specs = get_fancoil_fan_specs_map(conn)
         ac_unit_specs = get_ac_unit_specs_map(conn)
+        electric_heater_specs = get_electric_heater_specs_map(conn)
         emitter_manifold_map = get_emitter_manifold_map(conn)
         auto_base_load_info = compute_auto_house_base_load(
             conn,
             lookback_hours=72,
             fallback_w=float(hvac_est_settings.get("house_base_load_w", 150.0)),
         )
+
+        cfg_row = conn.execute("SELECT ha_url, ha_token FROM ha_config WHERE id = 1").fetchone()
+        ha_url = cfg_row["ha_url"] if cfg_row else ""
+        ha_token = cfg_row["ha_token"] if cfg_row else ""
 
         room_cals = {
             int(r["room_id"]): dict(r)
@@ -441,20 +539,55 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
         }
 
         openings_by_id: Dict[int, Dict[str, Any]] = {}
-        for tbl_name in ("room_openings", "openings", "windows"):
-            try:
-                t_exists = conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-                    (tbl_name,),
-                ).fetchone()
-                if t_exists:
-                    for r in conn.execute(f"SELECT * FROM {tbl_name}").fetchall():
-                        rd = dict(r)
-                        openings_by_id[int(rd["id"])] = rd
-                    if openings_by_id:
-                        break
-            except sqlite3.Error:
-                continue
+        try:
+            has_ro = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='room_openings'"
+            ).fetchone()
+            has_wt = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='window_types'"
+            ).fetchone()
+            if has_ro and has_wt:
+                rows = conn.execute("""
+                    SELECT ro.*,
+                           wt.name AS wt_name,
+                           wt.opening_type AS wt_opening_type,
+                           wt.area_m2 AS wt_area_m2,
+                           wt.width_cm AS wt_width_cm,
+                           wt.height_cm AS wt_height_cm
+                    FROM room_openings ro
+                    LEFT JOIN window_types wt ON wt.id = ro.window_type_id
+                """).fetchall()
+                for r in rows:
+                    rd = dict(r)
+                    if rd.get("wt_name") and not rd.get("name"):
+                        rd["name"] = rd["wt_name"]
+                    if rd.get("wt_opening_type"):
+                        rd["opening_type"] = rd["wt_opening_type"]
+                    if rd.get("wt_area_m2") is not None and not rd.get("area_m2"):
+                        rd["area_m2"] = rd["wt_area_m2"]
+                    if rd.get("wt_width_cm") is not None and not rd.get("width_cm"):
+                        rd["width_cm"] = rd["wt_width_cm"]
+                    if rd.get("wt_height_cm") is not None and not rd.get("height_cm"):
+                        rd["height_cm"] = rd["wt_height_cm"]
+                    openings_by_id[int(rd["id"])] = rd
+        except sqlite3.Error:
+            openings_by_id = {}
+
+        if not openings_by_id:
+            for tbl_name in ("room_openings", "openings", "windows"):
+                try:
+                    t_exists = conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                        (tbl_name,),
+                    ).fetchone()
+                    if t_exists:
+                        for r in conn.execute(f"SELECT * FROM {tbl_name}").fetchall():
+                            rd = dict(r)
+                            openings_by_id[int(rd["id"])] = rd
+                        if openings_by_id:
+                            break
+                except sqlite3.Error:
+                    continue
 
         live_states_lookup = {
             e["entity_id"]: {
@@ -469,6 +602,9 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
         buffer_trend_c_per_h = compute_buffer_trend_c_per_h(conn, lookback_minutes=15)
     finally:
         conn.close()
+
+    # Gyorsítótárazott teljes HA állapot-térkép (segédentitásokhoz, pl. select.*)
+    all_ha_states = _fetch_ha_states_map(ha_url, ha_token) if (ha_url and ha_token) else {}
 
     base_load_mode = str(hvac_est_settings.get("base_load_mode") or "auto").strip().lower()
     if base_load_mode == "manual":
@@ -665,7 +801,7 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
             contact_statuses.append(c_res)
             if c_res["is_open"]:
                 r_h_vent_extra += c_res["extra_vent_wk"]
-                if c_res["kind"] == "door":
+                if c_res["kind"] in ("door", "garage_door"):
                     r_open_doors += 1
                 else:
                     r_open_windows += 1
@@ -896,13 +1032,17 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
                 "paired_entities": [e["entity_id"] for e in paired_ents],
             })
 
-        # Helyi hőtermelők: Klímák (AC) ÉS Elektromos fűtések (infrapanel, konvektor stb.)
+        # Helyi hőtermelők: Klímák (AC) ÉS Elektromos fűtések (befújó, infrapanel, konvektor stb.)
         room_unlinked_acs = [
             e for e in (by_role.get("ac_thermostat", []) + by_role.get("ac_unit", []))
             if _room_name_matches(e.get("group_name") or "", r_name) and not e.get("target_type")
         ]
         room_unlinked_elecs = [
             e for e in (by_role.get("electric_heater_thermostat", []) + by_role.get("electric_heater_switch", []))
+            if _room_name_matches(e.get("group_name") or "", r_name) and not e.get("target_type")
+        ]
+        room_unlinked_elec_levels = [
+            e for e in by_role.get("electric_heater_level", [])
             if _room_name_matches(e.get("group_name") or "", r_name) and not e.get("target_type")
         ]
 
@@ -921,6 +1061,10 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
             gl for gl in room_generators_links
             if int(gl.get("room_id") or -1) == rid
             and _classify_generator_kind(generator_defs.get(int(gl.get("generator_id") or -1), {})) != "boiler"
+        ]
+        room_electric_gen_links = [
+            gl for gl in room_non_boiler_gen_links
+            if _classify_generator_kind(generator_defs.get(int(gl.get("generator_id") or -1), {})) == "electric"
         ]
 
         generator_details: List[Dict[str, Any]] = []
@@ -966,7 +1110,11 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
             paired_ctrl_ents = [
                 e for e in paired_gen_ents
                 if _extract_entity_power_w(e) is None
-                and str(e.get("role") or "").lower() not in ("hvac_power", "fancoil_power", "power", "ac_power", "electric_heater_power")
+                and str(e.get("role") or "").lower() not in (
+                    "hvac_power", "fancoil_power", "power", "ac_power",
+                    "electric_heater_power", "electric_heater_level",
+                )
+                and not str(e.get("entity_id") or "").lower().startswith(("select.", "input_select.", "number.", "input_number."))
             ]
 
             if paired_ctrl_ents:
@@ -995,6 +1143,20 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
                 dev_state = "on" if gen_measured_w > 15.0 else "off"
                 is_heating_now = gen_measured_w > 15.0
 
+            detected_level = None
+            detected_level_eid = None
+            detected_level_source = ""
+            if gen_kind == "electric":
+                e_spec = electric_heater_specs.get(g_link_id) or {}
+                unlinked_lvl = room_unlinked_elec_levels if len(room_electric_gen_links) == 1 else []
+                detected_level, detected_level_eid, detected_level_source = _detect_electric_heater_level(
+                    configured_level_eid=str(e_spec.get("level_entity_id") or ""),
+                    paired_entities=paired_gen_ents,
+                    ctrl_entities=ctrl_ents,
+                    unlinked_room_level_ents=unlinked_lvl,
+                    all_ha_states=all_ha_states,
+                )
+
             if is_heating_now and gen_kind == "ac":
                 r_ac_heating_active = True
                 active_ac_units_count += 1
@@ -1005,11 +1167,15 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
                 "generator_id": gen_id,
                 "name": gen_name,
                 "kind": gen_kind,
+                "quantity": g_qty,
                 "nominal_kw": gen_kw,
                 "is_heating": is_heating_now,
                 "has_power_meter": gen_has_meter,
                 "measured_w": round(gen_measured_w, 1) if gen_has_meter else None,
                 "default_scop": raw_scop,
+                "detected_level": detected_level,
+                "detected_level_entity_id": detected_level_eid,
+                "detected_level_source": detected_level_source,
             })
 
             generator_details.append({
@@ -1026,6 +1192,10 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
                 "source": "measured_sensor" if gen_has_meter else "idle",
                 "source_label": "Valós HA mérő" if gen_has_meter else "Áll",
                 "calc_mode": "fixed_nominal" if gen_kind == "electric" else "scop_house_cap",
+                "active_level": None,
+                "detected_level": detected_level,
+                "detected_level_entity_id": detected_level_eid,
+                "detected_level_source": detected_level_source,
                 "state": dev_state,
                 "target_temp": dev_target,
                 "is_heating": is_heating_now,
@@ -1091,7 +1261,7 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
             "generators": generator_details,
         })
 
-    # 3b. Helyi hőtermelők (klímák + direkt elektromos fűtések) egységenkénti számítása
+    # 3b. Helyi hőtermelők (klímák + direkt elektromos fűtések fokozattal) egységenkénti számítása
     total_fancoil_fan_power_w = round(total_fancoil_fan_power_w, 1)
     hvac_est = compute_local_generators_power(
         units=all_generator_units,
@@ -1101,6 +1271,7 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
         fancoil_fan_power_w=total_fancoil_fan_power_w,
         ac_specs_map=ac_unit_specs,
         default_settings=hvac_est_settings,
+        electric_specs_map=electric_heater_specs,
     )
 
     unassigned_hvac_items = [
@@ -1131,30 +1302,35 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
                 gen["source"] = g_res["source"]
                 gen["source_label"] = g_res["source_label"]
                 gen["calc_mode"] = g_res.get("calc_mode") or gen["calc_mode"]
+                gen["active_level"] = g_res.get("active_level")
 
                 g_elec_w = max(0.0, float(g_res.get("elec_w") or 0.0))
                 g_therm_kw = max(0.0, float(g_res.get("thermal_kw") or 0.0))
-                g_blob = " ".join(
-                    str(gen.get(k) or "")
-                    for k in ("category", "generator_type", "sub_type", "name", "type")
-                ).lower()
-                is_direct_gen = any(
-                    k in g_blob
-                    for k in (
-                        "electric_convector", "infrared_panel", "electric_fan",
-                        "convector", "konvektor", "infrared", "infra",
-                        "hősugárzó", "panel", "direct", "resistive",
-                    )
-                )
-                is_ac_gen = (not is_direct_gen) and (
-                    str(gen.get("category") or "").strip().lower() in ("ac", "heat_pump")
-                    or any(k in g_blob for k in ("klíma", "klima", "aux", "hőszivattyú", "heat_pump", "inverter"))
-                    or (g_elec_w > 10.0 and ((g_therm_kw * 1000.0) / g_elec_w) > 1.3)
-                )
-                if is_ac_gen:
+                r_local_thermal_kw += g_therm_kw
+                r_local_elec_kw += g_elec_w / 1000.0
+
+                gen_kind = str(gen.get("kind") or "").strip().lower()
+                if gen_kind == "electric":
+                    direct_elec_power_w += g_elec_w
+                elif gen_kind == "ac":
                     ac_power_w += g_elec_w
                 else:
-                    direct_elec_power_w += g_elec_w
+                    g_blob = " ".join(
+                        str(gen.get(k) or "")
+                        for k in ("category", "generator_type", "sub_type", "name", "type")
+                    ).lower()
+                    is_direct_gen = any(
+                        k in g_blob
+                        for k in (
+                            "electric_convector", "infrared_panel", "electric_fan",
+                            "convector", "konvektor", "infrared", "infra",
+                            "hősugárzó", "panel", "direct", "resistive",
+                        )
+                    )
+                    if is_direct_gen:
+                        direct_elec_power_w += g_elec_w
+                    else:
+                        ac_power_w += g_elec_w
 
         rm["electric_heating_kw"] = round(r_local_elec_kw, 2)
         rm["emitter_total_kw"] = round(rm["emitter_active_kw"] + rm["emitter_passive_kw"] + r_local_thermal_kw, 2)
@@ -1267,7 +1443,6 @@ def process_live_telemetry(persist: bool = True) -> Dict[str, Any]:
 
     # 7. Idősoros mentés SQLite-ba
     if persist and ctx["ha_online"]:
-
         if unassigned_hvac_w > 0:
             ac_power_w += float(unassigned_hvac_w)
         ac_power_w = round(ac_power_w, 1)

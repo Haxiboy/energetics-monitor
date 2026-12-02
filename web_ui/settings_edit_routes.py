@@ -3,6 +3,7 @@ import sqlite3
 from typing import Any, Dict
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from core_engine.param_calibrator import ensure_opening_schema
 
 router = APIRouter(prefix="/api/settings", tags=["Settings Global Edit"])
 
@@ -23,6 +24,7 @@ EDITABLE_TABLES = {
 FK_LOOKUP_MAP = {
     "room_id": ("rooms", "name"),
     "window_type_id": ("window_types", "name"),
+    "secondary_window_type_id": ("window_types", "name"),
     "opening_type_id": ("window_types", "name"),
     "emitter_id": ("heat_emitters", "name"),
     "emitter_type_id": ("heat_emitters", "name"),
@@ -40,6 +42,21 @@ def get_db():
     return conn
 
 
+def _recalc_window_area(conn: sqlite3.Connection) -> None:
+    try:
+        total_win = conn.execute("""
+            SELECT COALESCE(SUM(ro.quantity * wt.area_m2), 0)
+            FROM room_openings ro
+            JOIN window_types wt ON ro.window_type_id = wt.id
+        """).fetchone()[0]
+        conn.execute(
+            "UPDATE building_settings SET window_total_area_m2 = ? WHERE id = 1",
+            (round(float(total_win or 0.0), 2),),
+        )
+    except sqlite3.Error:
+        pass
+
+
 class ItemUpdatePayload(BaseModel):
     fields: Dict[str, Any]
 
@@ -51,6 +68,9 @@ def get_settings_item(table: str, item_id: int):
 
     conn = get_db()
     try:
+        if table in ("window_types", "room_openings"):
+            ensure_opening_schema(conn)
+
         cols_info = conn.execute(f"PRAGMA table_info({table})").fetchall()
         if not cols_info:
             raise HTTPException(status_code=404, detail=f"A tábla nem található: {table}")
@@ -98,6 +118,9 @@ def update_settings_item(table: str, item_id: int, payload: ItemUpdatePayload):
 
     conn = get_db()
     try:
+        if table in ("window_types", "room_openings"):
+            ensure_opening_schema(conn)
+
         cols_info = conn.execute(f"PRAGMA table_info({table})").fetchall()
         valid_cols = {
             c["name"]: {
@@ -108,10 +131,66 @@ def update_settings_item(table: str, item_id: int, payload: ItemUpdatePayload):
             if c["name"] != "id"
         }
 
+        incoming = dict(payload.fields or {})
+
+        # Nyílászáró-típus normalizálás és üvegméret / felület konzisztencia
+        if table == "window_types":
+            op_type = str(incoming.get("opening_type") or "").strip().lower()
+            if op_type in ("garage", "garazsajto", "garázsajtó"):
+                op_type = "garage_door"
+                incoming["opening_type"] = op_type
+
+            if op_type and op_type != "garage_door":
+                incoming["garage_door_type"] = ""
+
+            raw_layers = incoming.get("glazing_layers")
+            gas_lowe = str(incoming.get("gas_lowe") or "").strip().lower()
+            no_glass = (
+                gas_lowe in ("none", "nincs", "no_glass", "solid")
+                or (raw_layers is not None and str(raw_layers).strip() != "" and int(float(str(raw_layers).replace(",", "."))) <= 0)
+            )
+            if no_glass:
+                incoming["glazing_layers"] = 0
+                incoming["gas_lowe"] = "none"
+                incoming["glass_width_cm"] = 0
+                incoming["glass_height_cm"] = 0
+                incoming["glass_area_m2"] = 0
+            else:
+                gw = incoming.get("glass_width_cm")
+                gh = incoming.get("glass_height_cm")
+                ga = incoming.get("glass_area_m2")
+                if gw not in (None, "") and gh not in (None, ""):
+                    gw_f = float(str(gw).replace(",", "."))
+                    gh_f = float(str(gh).replace(",", "."))
+                    if gw_f > 0 and gh_f > 0 and (ga in (None, "") or float(str(ga).replace(",", ".")) <= 0):
+                        incoming["glass_area_m2"] = round((gw_f / 100.0) * (gh_f / 100.0), 3)
+
+            w_val = incoming.get("width_cm")
+            h_val = incoming.get("height_cm")
+            a_val = incoming.get("area_m2")
+            if w_val not in (None, "") and h_val not in (None, ""):
+                w_f = float(str(w_val).replace(",", "."))
+                h_f = float(str(h_val).replace(",", "."))
+                if w_f > 0 and h_f > 0 and (a_val in (None, "") or float(str(a_val).replace(",", ".")) <= 0):
+                    incoming["area_m2"] = round((w_f / 100.0) * (h_f / 100.0), 3)
+
+        # Helyiség-nyílászáró dupla opció és opening_type szinkronizálás
+        if table == "room_openings":
+            sec_raw = incoming.get("secondary_window_type_id")
+            if sec_raw in ("", None, 0, "0"):
+                incoming["secondary_window_type_id"] = None
+            if incoming.get("window_type_id") not in (None, ""):
+                wt_row = conn.execute(
+                    "SELECT opening_type FROM window_types WHERE id = ?",
+                    (int(float(incoming["window_type_id"])),),
+                ).fetchone()
+                if wt_row:
+                    incoming["opening_type"] = wt_row["opening_type"]
+
         set_clauses = []
         values = []
 
-        for key, raw_val in payload.fields.items():
+        for key, raw_val in incoming.items():
             if key not in valid_cols:
                 continue
 
@@ -124,7 +203,7 @@ def update_settings_item(table: str, item_id: int, payload: ItemUpdatePayload):
                 else:
                     val = "" if col_meta["notnull"] else None
             elif "INT" in col_type:
-                val = int(float(raw_val))
+                val = int(float(str(raw_val).replace(",", ".")))
             elif "REAL" in col_type or "FLOAT" in col_type or "NUM" in col_type:
                 val = float(str(raw_val).replace(",", "."))
             else:
@@ -139,11 +218,23 @@ def update_settings_item(table: str, item_id: int, payload: ItemUpdatePayload):
         values.append(item_id)
         sql = f"UPDATE {table} SET {', '.join(set_clauses)} WHERE id = ?"
         cur = conn.execute(sql, values)
-        conn.commit()
 
         if cur.rowcount == 0:
+            conn.rollback()
             raise HTTPException(status_code=404, detail="A rekord nem található.")
 
+        if table == "window_types":
+            wt_now = conn.execute("SELECT opening_type FROM window_types WHERE id = ?", (item_id,)).fetchone()
+            if wt_now:
+                conn.execute(
+                    "UPDATE room_openings SET opening_type = ? WHERE window_type_id = ?",
+                    (wt_now["opening_type"], item_id),
+                )
+            _recalc_window_area(conn)
+        elif table == "room_openings":
+            _recalc_window_area(conn)
+
+        conn.commit()
         return {"status": "ok"}
     except sqlite3.IntegrityError as e:
         raise HTTPException(status_code=400, detail=f"Adatbázis integritási hiba: {e}")

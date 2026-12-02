@@ -63,8 +63,24 @@ window.SystemGeneralModule = (() => {
     let initialized = false;
     let generalBtnEl = null;
     let generalPanelEl = null;
+    let updateBtnEl = null;
+    let updatePanelEl = null;
     let otherTabButtons = [];
     let otherTabPanels = [];
+    let usesSubTabClass = false;
+
+    let lastUpdateInfo = null;
+    let updateStatusTimer = null;
+    let reconnectTimer = null;
+
+    function esc(str) {
+        return String(str ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
 
     function getSavedSkin() {
         try {
@@ -253,20 +269,373 @@ window.SystemGeneralModule = (() => {
         `;
     }
 
+    function buildUpdatePanelHtml() {
+        return `
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1px solid var(--border); padding-bottom:10px; margin-bottom:14px;">
+                    <div>
+                        <h2 style="margin:0; border:none; padding:0;">🔄 Rendszerfrissítés (GitHub Releases)</h2>
+                        <div style="font-size:0.82rem; color:var(--muted); margin-top:4px;">
+                            Repó: <a href="https://github.com/karolyia79/energetics-monitor/releases" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none;">karolyia79/energetics-monitor</a> • Automatikus ellenőrzés: 15 percenként
+                        </div>
+                    </div>
+                    <div id="sys-upd-status-pill" class="badge" style="padding:5px 11px; font-size:0.82rem;">⏳ Ellenőrzés...</div>
+                </div>
+
+                <div class="grid-3-eq" style="margin-bottom:16px;">
+                    <div style="background:var(--ha-bg-subpanel, #151b23); border:1px solid var(--border); border-radius:8px; padding:12px;">
+                        <div style="font-size:0.78rem; color:var(--muted); margin-bottom:4px;">Telepített verzió</div>
+                        <div id="sys-upd-cur-ver" style="font-size:1.25rem; font-weight:700;">—</div>
+                    </div>
+                    <div style="background:var(--ha-bg-subpanel, #151b23); border:1px solid var(--border); border-radius:8px; padding:12px;">
+                        <div style="font-size:0.78rem; color:var(--muted); margin-bottom:4px;">Legújabb GitHub Release</div>
+                        <div id="sys-upd-latest-ver" style="font-size:1.25rem; font-weight:700; color:var(--accent);">—</div>
+                    </div>
+                    <div style="background:var(--ha-bg-subpanel, #151b23); border:1px solid var(--border); border-radius:8px; padding:12px;">
+                        <div style="font-size:0.78rem; color:var(--muted); margin-bottom:4px;">Utolsó ellenőrzés</div>
+                        <div id="sys-upd-checked-at" style="font-size:0.95rem; font-weight:600; margin-top:4px;">—</div>
+                    </div>
+                </div>
+
+                <div id="sys-upd-message-box" style="margin-bottom:14px; padding:10px 14px; border-radius:7px; border:1px solid var(--border); background:rgba(14,165,233,0.08); font-size:0.88rem;">
+                    Verzióadatok lekérése folyamatban...
+                </div>
+
+                <div class="form-row">
+                    <button type="button" class="btn btn-secondary" id="sys-upd-check-btn" onclick="SystemGeneralModule.checkUpdatesManual()">
+                        🔍 Frissítések keresése most
+                    </button>
+                    <button type="button" class="btn" id="sys-upd-apply-btn" disabled onclick="SystemGeneralModule.startUpdateApply()">
+                        ⬇️ Frissítés indítása
+                    </button>
+                    <a id="sys-upd-release-link" href="https://github.com/karolyia79/energetics-monitor/releases" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="text-decoration:none; display:inline-flex; align-items:center;">
+                        🌐 Megnyitás GitHubon
+                    </a>
+                </div>
+                <div style="font-size:0.78rem; color:var(--muted); margin-top:10px;">
+                    🛡️ Frissítés előtt a rendszer automatikusan SQLite biztonsági mentést készít a <code>data/backups/</code> mappába; az adatbázis, a HA token, a mentések és a <code>venv</code> érintetlen marad.
+                </div>
+            </div>
+
+            <div class="card" id="sys-upd-notes-card" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--border); padding-bottom:10px; margin-bottom:12px;">
+                    <h2 id="sys-upd-notes-title" style="margin:0; border:none; padding:0;">📋 Kiadási jegyzet</h2>
+                    <span id="sys-upd-published-at" style="font-size:0.8rem; color:var(--muted);"></span>
+                </div>
+                <div id="sys-upd-notes-body" style="white-space:pre-wrap; font-size:0.86rem; line-height:1.55; color:var(--text);"></div>
+            </div>
+
+            <div class="card" id="sys-upd-log-card" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:10px; margin-bottom:10px;">
+                    <h2 style="margin:0; border:none; padding:0;">📟 Frissítési folyamat naplója</h2>
+                    <span id="sys-upd-job-badge" class="badge">Készenlét</span>
+                </div>
+                <div id="sys-upd-log-box" class="console-box" style="height:240px;"></div>
+            </div>
+        `;
+    }
+
+    function renderUpdateTabBadge(data) {
+        if (!updateBtnEl) return;
+        const available = Boolean(data && data.update_available);
+        const latestVer = (data && data.latest_version) ? String(data.latest_version) : "";
+        if (available) {
+            updateBtnEl.innerHTML = `🔄 Frissítés <span class="badge badge-central" style="margin:0 0 0 4px; padding:1px 6px; font-size:0.7rem;">${esc(latestVer || "Új")}</span>`;
+        } else {
+            updateBtnEl.textContent = "🔄 Frissítés";
+        }
+    }
+
+    function renderUpdateInfo(data) {
+        if (!data) return;
+        lastUpdateInfo = data;
+        renderUpdateTabBadge(data);
+
+        const curEl = document.getElementById("sys-upd-cur-ver");
+        const latEl = document.getElementById("sys-upd-latest-ver");
+        const chkEl = document.getElementById("sys-upd-checked-at");
+        const pillEl = document.getElementById("sys-upd-status-pill");
+        const msgEl = document.getElementById("sys-upd-message-box");
+        const applyBtn = document.getElementById("sys-upd-apply-btn");
+        const relLink = document.getElementById("sys-upd-release-link");
+        const notesCard = document.getElementById("sys-upd-notes-card");
+        const notesTitle = document.getElementById("sys-upd-notes-title");
+        const notesBody = document.getElementById("sys-upd-notes-body");
+        const pubEl = document.getElementById("sys-upd-published-at");
+
+        if (curEl) {
+            curEl.textContent = data.current_version || "v0.0.0";
+        }
+        if (latEl) {
+            latEl.textContent = data.latest_version || "Nincs kiadás";
+        }
+        if (chkEl) {
+            const cacheTxt = data.cached ? " (cache)" : "";
+            chkEl.textContent = `${data.checked_at || "—"}${cacheTxt}`;
+        }
+        if (relLink && data.release_url) {
+            relLink.href = data.release_url;
+        }
+
+        const jobState = (data.update_state && data.update_state.state) || "idle";
+        const isBusy = jobState === "running" || jobState === "restarting";
+
+        if (pillEl) {
+            if (isBusy) {
+                pillEl.className = "badge badge-win";
+                pillEl.textContent = jobState === "restarting" ? "🔄 Újraindítás..." : "⏳ Frissítés folyamatban...";
+            } else if (data.update_available) {
+                pillEl.className = "badge badge-central";
+                pillEl.textContent = `⬆️ Új verzió: ${data.latest_version}`;
+            } else if (data.status === "no_release") {
+                pillEl.className = "badge";
+                pillEl.textContent = "ℹ️ Még nincs release";
+            } else if (data.status === "error") {
+                pillEl.className = "badge";
+                pillEl.style.background = "rgba(239,68,68,0.18)";
+                pillEl.style.color = "#f87171";
+                pillEl.textContent = "⚠️ Ellenőrzési hiba";
+            } else {
+                pillEl.className = "badge badge-central";
+                pillEl.textContent = "✅ Naprakész";
+            }
+            if (data.status !== "error") {
+                pillEl.style.background = "";
+                pillEl.style.color = "";
+            }
+        }
+
+        if (msgEl) {
+            msgEl.textContent = data.message || "—";
+            if (data.update_available) {
+                msgEl.style.borderColor = "rgba(16,185,129,0.45)";
+                msgEl.style.background = "rgba(16,185,129,0.12)";
+            } else if (data.status === "error") {
+                msgEl.style.borderColor = "rgba(239,68,68,0.45)";
+                msgEl.style.background = "rgba(239,68,68,0.12)";
+            } else {
+                msgEl.style.borderColor = "var(--border)";
+                msgEl.style.background = "rgba(14,165,233,0.08)";
+            }
+        }
+
+        if (applyBtn) {
+            const canApply = Boolean(data.update_available && data.tarball_url && !isBusy);
+            applyBtn.disabled = !canApply;
+            applyBtn.style.opacity = canApply ? "1" : "0.5";
+            applyBtn.textContent = isBusy
+                ? "⏳ Frissítés folyamatban..."
+                : (data.update_available ? `⬇️ Frissítés indítása (${data.latest_version})` : "✅ Nincs újabb verzió");
+        }
+
+        if (notesCard && notesBody && notesTitle) {
+            if (data.latest_version && (data.release_notes || data.release_name)) {
+                notesCard.style.display = "block";
+                notesTitle.textContent = `📋 Kiadási jegyzet — ${data.release_name || data.latest_version}`;
+                notesBody.textContent = data.release_notes || "Ehhez a kiadáshoz nincs részletes leírás megadva.";
+                if (pubEl) {
+                    pubEl.textContent = data.published_at ? `Kiadva: ${String(data.published_at).replace("T", " ").replace("Z", " UTC")}` : "";
+                }
+            } else {
+                notesCard.style.display = "none";
+            }
+        }
+
+        if (data.update_state && Array.isArray(data.update_state.logs) && data.update_state.logs.length > 0) {
+            renderUpdateJobStatus(data.update_state);
+            if (isBusy && !updateStatusTimer) {
+                startPollingUpdateJob();
+            }
+        }
+    }
+
+    function renderUpdateJobStatus(st) {
+        const logCard = document.getElementById("sys-upd-log-card");
+        const logBox = document.getElementById("sys-upd-log-box");
+        const badge = document.getElementById("sys-upd-job-badge");
+        if (!logCard || !logBox) return;
+
+        logCard.style.display = "block";
+        logBox.textContent = (st.logs || []).join("\n") || "Folyamat indítása...";
+        logBox.scrollTop = logBox.scrollHeight;
+
+        if (badge) {
+            const state = st.state || "idle";
+            if (state === "running") {
+                badge.className = "badge badge-win";
+                badge.textContent = "⏳ Folyamatban";
+            } else if (state === "restarting") {
+                badge.className = "badge badge-central";
+                badge.textContent = "🔄 Újraindítás...";
+            } else if (state === "error") {
+                badge.className = "badge";
+                badge.style.background = "rgba(239,68,68,0.18)";
+                badge.style.color = "#f87171";
+                badge.textContent = "❌ Hiba";
+            } else {
+                badge.className = "badge badge-central";
+                badge.textContent = "✅ Kész";
+            }
+        }
+    }
+
+    function waitForServerReconnect() {
+        if (reconnectTimer) clearInterval(reconnectTimer);
+        let attempts = 0;
+        const maxAttempts = 30; // ~60 másodperc
+
+        const logBox = document.getElementById("sys-upd-log-box");
+        if (logBox) {
+            logBox.textContent += "\n⏳ Várakozás a szolgáltatás újraindulására...";
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        reconnectTimer = setInterval(async () => {
+            attempts += 1;
+            try {
+                const res = await fetch(`/api/system/update/status?_t=${Date.now()}`, { cache: "no-store" });
+                if (res.ok) {
+                    const st = await res.json();
+                    // Újraindulás után a friss folyamat állapota ismét "idle"
+                    if (st.state === "idle") {
+                        clearInterval(reconnectTimer);
+                        reconnectTimer = null;
+                        if (logBox) {
+                            logBox.textContent += `\n✅ Szolgáltatás újra elérhető (${st.current_version || ""})! Oldal újratöltése...`;
+                            logBox.scrollTop = logBox.scrollHeight;
+                        }
+                        if (typeof showToast === "function") {
+                            showToast(`✅ Frissítés sikeres (${st.current_version || ""})! Újratöltés...`);
+                        }
+                        setTimeout(() => window.location.reload(), 1500);
+                        return;
+                    }
+                }
+            } catch (_) {
+                // Amíg újraindul a szerver, a hálózati hiba természetes
+            }
+
+            if (attempts >= maxAttempts) {
+                clearInterval(reconnectTimer);
+                reconnectTimer = null;
+                if (logBox) {
+                    logBox.textContent += "\n⚠️ A szolgáltatás újraindulása elhúzódott — frissítsd manuálisan a böngészőt (Ctrl+F5).";
+                }
+            }
+        }, 2000);
+    }
+
+    function startPollingUpdateJob() {
+        if (updateStatusTimer) clearInterval(updateStatusTimer);
+        updateStatusTimer = setInterval(async () => {
+            try {
+                const res = await fetch(`/api/system/update/status?_t=${Date.now()}`, { cache: "no-store" });
+                if (!res.ok) return;
+                const st = await res.json();
+                renderUpdateJobStatus(st);
+
+                if (st.state === "restarting") {
+                    clearInterval(updateStatusTimer);
+                    updateStatusTimer = null;
+                    waitForServerReconnect();
+                } else if (st.state === "error" || st.state === "done" || st.state === "idle") {
+                    clearInterval(updateStatusTimer);
+                    updateStatusTimer = null;
+                    await checkUpdatesManual(true);
+                }
+            } catch (_) {
+                // Ha a szerver épp leállt az újraindításhoz, átváltunk újracsatlakozás figyelésre
+                clearInterval(updateStatusTimer);
+                updateStatusTimer = null;
+                waitForServerReconnect();
+            }
+        }, 1200);
+    }
+
+    async function checkUpdatesManual(silent = false) {
+        const btn = document.getElementById("sys-upd-check-btn");
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "⏳ Ellenőrzés...";
+        }
+        try {
+            let data = null;
+            if (window.HaLayout && typeof window.HaLayout.checkForUpdates === "function") {
+                data = await window.HaLayout.checkForUpdates(true);
+            } else {
+                const res = await fetch(`/api/system/update/check?force=1&_t=${Date.now()}`, { cache: "no-store" });
+                if (res.ok) data = await res.json();
+            }
+            if (data) {
+                renderUpdateInfo(data);
+                if (!silent && typeof showToast === "function") {
+                    showToast(data.message || "Frissítés-ellenőrzés kész.");
+                }
+            }
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = "🔍 Frissítések keresése most";
+            }
+        }
+    }
+
+    async function startUpdateApply() {
+        const ver = (lastUpdateInfo && lastUpdateInfo.latest_version) || "legújabb verzió";
+        if (!confirm(`Elindítod a frissítést a(z) ${ver} verzióra?\n\nA rendszer előtte biztonsági mentést készít az adatbázisról, frissíti a kódokat, majd automatikusan újraindítja a szolgáltatást (~10 mp).`)) {
+            return;
+        }
+
+        const applyBtn = document.getElementById("sys-upd-apply-btn");
+        if (applyBtn) {
+            applyBtn.disabled = true;
+            applyBtn.textContent = "⏳ Frissítés indítása...";
+        }
+
+        try {
+            const res = await fetch("/api/system/update/apply", { method: "POST" });
+            const data = await res.json();
+            if (!res.ok) {
+                if (typeof showToast === "function") {
+                    showToast(`❌ ${data.detail || "Nem sikerült elindítani a frissítést."}`);
+                }
+                await checkUpdatesManual(true);
+                return;
+            }
+            if (data.update_state) {
+                renderUpdateJobStatus(data.update_state);
+            }
+            startPollingUpdateJob();
+        } catch (err) {
+            if (typeof showToast === "function") {
+                showToast(`❌ Hálózati hiba: ${err.message}`);
+            }
+            if (applyBtn) {
+                applyBtn.disabled = false;
+                applyBtn.textContent = "⬇️ Frissítés indítása";
+            }
+        }
+    }
+
+    function setTabButtonActive(btn, active) {
+        if (!btn) return;
+        btn.classList.toggle("active", Boolean(active));
+        if (!usesSubTabClass) {
+            btn.classList.toggle("btn-secondary", !active);
+        }
+    }
+
     function showGeneralTab() {
         if (!generalBtnEl || !generalPanelEl) return;
 
-        generalBtnEl.classList.remove("btn-secondary");
-        generalBtnEl.classList.add("active");
-
-        otherTabButtons.forEach((btn) => {
-            btn.classList.add("btn-secondary");
-            btn.classList.remove("active");
-        });
+        setTabButtonActive(generalBtnEl, true);
+        setTabButtonActive(updateBtnEl, false);
+        otherTabButtons.forEach((btn) => setTabButtonActive(btn, false));
 
         otherTabPanels.forEach((panel) => {
             panel.style.display = "none";
         });
+        if (updatePanelEl) updatePanelEl.style.display = "none";
 
         generalPanelEl.style.display = "block";
         updateLiveUiState();
@@ -275,19 +644,44 @@ window.SystemGeneralModule = (() => {
 
     function hideGeneralTab() {
         if (!generalBtnEl || !generalPanelEl) return;
-        generalBtnEl.classList.add("btn-secondary");
-        generalBtnEl.classList.remove("active");
+        setTabButtonActive(generalBtnEl, false);
         generalPanelEl.style.display = "none";
     }
 
-    function injectGeneralTabIntoSystemView() {
+    function showUpdateTab() {
+        if (!updateBtnEl || !updatePanelEl) return;
+
+        setTabButtonActive(updateBtnEl, true);
+        setTabButtonActive(generalBtnEl, false);
+        otherTabButtons.forEach((btn) => setTabButtonActive(btn, false));
+
+        otherTabPanels.forEach((panel) => {
+            panel.style.display = "none";
+        });
+        if (generalPanelEl) generalPanelEl.style.display = "none";
+
+        updatePanelEl.style.display = "block";
+
+        if (window.__eaUpdateStatus) {
+            renderUpdateInfo(window.__eaUpdateStatus);
+        } else {
+            checkUpdatesManual(true);
+        }
+    }
+
+    function hideUpdateTab() {
+        if (!updateBtnEl || !updatePanelEl) return;
+        setTabButtonActive(updateBtnEl, false);
+        updatePanelEl.style.display = "none";
+    }
+
+    function injectTabsIntoSystemView() {
         if (initialized) return;
 
         const sysView = document.getElementById("view-system");
         if (!sysView) return;
         initialized = true;
 
-        // Megkeressük a Rendszerbeállítások almenü-sávját (ha már létezik)
         const candidateBars = Array.from(sysView.querySelectorAll("div")).filter((div) => {
             if (div.closest(".card")) return false;
             const btns = Array.from(div.children).filter((ch) => ch.tagName === "BUTTON");
@@ -298,11 +692,11 @@ window.SystemGeneralModule = (() => {
 
         if (tabBar) {
             otherTabButtons = Array.from(tabBar.querySelectorAll("button"));
+            usesSubTabClass = otherTabButtons.some((b) => b.classList.contains("sub-tab-btn"));
             otherTabPanels = Array.from(sysView.children).filter(
                 (el) => el !== tabBar && el.tagName !== "H1" && el.tagName !== "H2"
             );
         } else {
-            // Ha a Rendszerbeállítások alatt még nincsenek alfül-gombok, létrehozzuk az almenü-sávot
             tabBar = document.createElement("div");
             tabBar.style.cssText = "display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;";
 
@@ -320,8 +714,8 @@ window.SystemGeneralModule = (() => {
             advBtn.textContent = "🔧 Rendszer & Kapcsolat";
             advBtn.addEventListener("click", () => {
                 hideGeneralTab();
-                advBtn.classList.remove("btn-secondary");
-                advBtn.classList.add("active");
+                hideUpdateTab();
+                setTabButtonActive(advBtn, true);
                 advWrapper.style.display = "block";
             });
 
@@ -331,34 +725,63 @@ window.SystemGeneralModule = (() => {
 
             otherTabButtons = [advBtn];
             otherTabPanels = [advWrapper];
+            usesSubTabClass = false;
         }
 
-        // Első fül: ⚙️ Általános gomb létrehozása és beszúrása legelőre
+        // 1. Első fül: ⚙️ Általános
         generalBtnEl = document.createElement("button");
         generalBtnEl.type = "button";
         generalBtnEl.id = "sys-subbtn-general";
-        generalBtnEl.className = "btn";
+        generalBtnEl.className = usesSubTabClass ? "sub-tab-btn" : "btn";
         generalBtnEl.textContent = "⚙️ Általános";
         generalBtnEl.addEventListener("click", showGeneralTab);
-
         tabBar.insertBefore(generalBtnEl, tabBar.firstChild);
 
-        // Meglévő fülek kattintására az Általános panel elrejtése
+        // 2. Utolsó fül: 🔄 Frissítés
+        updateBtnEl = document.createElement("button");
+        updateBtnEl.type = "button";
+        updateBtnEl.id = "sys-subbtn-update";
+        updateBtnEl.className = usesSubTabClass ? "sub-tab-btn" : "btn btn-secondary";
+        updateBtnEl.textContent = "🔄 Frissítés";
+        updateBtnEl.addEventListener("click", showUpdateTab);
+        tabBar.appendChild(updateBtnEl);
+
+        // Meglévő fülek kattintására mindkét egyedi panel elrejtése
         otherTabButtons.forEach((btn) => {
             btn.addEventListener("click", () => {
                 hideGeneralTab();
+                hideUpdateTab();
             });
         });
 
-        // Általános panel létrehozása közvetlenül a tabBar után
+        // Általános panel
         generalPanelEl = document.createElement("div");
         generalPanelEl.id = "sys-tab-general";
         generalPanelEl.innerHTML = buildGeneralPanelHtml();
 
+        // Frissítés panel
+        updatePanelEl = document.createElement("div");
+        updatePanelEl.id = "sys-tab-update";
+        updatePanelEl.style.display = "none";
+        updatePanelEl.innerHTML = buildUpdatePanelHtml();
+
         if (tabBar.nextSibling) {
             sysView.insertBefore(generalPanelEl, tabBar.nextSibling);
+            sysView.insertBefore(updatePanelEl, generalPanelEl.nextSibling);
         } else {
             sysView.appendChild(generalPanelEl);
+            sysView.appendChild(updatePanelEl);
+        }
+
+        // Szinkron a ha_layout.js 15 perces háttérellenőrzésével
+        window.addEventListener("ea-update-status", (ev) => {
+            if (ev && ev.detail) {
+                renderUpdateInfo(ev.detail);
+            }
+        });
+
+        if (window.__eaUpdateStatus) {
+            renderUpdateInfo(window.__eaUpdateStatus);
         }
 
         showGeneralTab();
@@ -372,7 +795,7 @@ window.SystemGeneralModule = (() => {
         if (!isLiveRefreshEnabled() && window.DashboardShell && typeof window.DashboardShell.stopPolling === "function") {
             window.DashboardShell.stopPolling();
         }
-        injectGeneralTabIntoSystemView();
+        injectTabsIntoSystemView();
     }
 
     if (document.readyState === "loading") {
@@ -381,5 +804,14 @@ window.SystemGeneralModule = (() => {
         init();
     }
 
-    return { applySkin, setLiveRefresh, showGeneralTab, getSavedSkin, isLiveRefreshEnabled };
+    return {
+        applySkin,
+        setLiveRefresh,
+        showGeneralTab,
+        showUpdateTab,
+        checkUpdatesManual,
+        startUpdateApply,
+        getSavedSkin,
+        isLiveRefreshEnabled,
+    };
 })();

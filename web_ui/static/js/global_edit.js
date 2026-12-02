@@ -2,8 +2,20 @@ window.GlobalEditModule = (() => {
     const FIELD_LABELS = {
         name: "Megnevezés",
         room_id: "Helyiség",
-        window_type_id: "Nyílászáró típus",
+        window_type_id: "Nyílászáró típus (külső / fő)",
+        secondary_window_type_id: "Belső (dupla) nyílászáró (opcionális)",
+        air_gap_mode: "Légrés típusa (dupla nyílászárónál)",
+        opening_type: "Kategória",
         opening_type_id: "Nyílászáró típus",
+        frame_material: "Keret anyaga",
+        glazing_layers: "Üvegezés rétegszáma",
+        gas_lowe: "Üveg gáz / bevonat",
+        width_cm: "Szélesség (cm)",
+        height_cm: "Magasság (cm)",
+        glass_width_cm: "Üveg szélesség (cm)",
+        glass_height_cm: "Üveg magasság (cm)",
+        glass_area_m2: "Üveg felület (m²)",
+        garage_door_type: "Garázsajtó kivitele",
         emitter_id: "Hőleadó típus",
         emitter_type_id: "Hőleadó típus",
         generator_id: "Hőtermelő típus",
@@ -15,7 +27,7 @@ window.GlobalEditModule = (() => {
         height: "Magasság (m)",
         height_m: "Magasság (m)",
         area: "Alapterület (m²)",
-        area_m2: "Alapterület (m²)",
+        area_m2: "Felület / Alapterület (m²)",
         ceiling_height: "Belmagasság (m)",
         ceiling_height_m: "Belmagasság (m)",
         volume_m3: "Légtérfogat (m³)",
@@ -33,7 +45,9 @@ window.GlobalEditModule = (() => {
         return_temp_c: "Tervezett visszatérő (°C)",
         delta_t: "Tervezett ΔT (K)",
         efficiency: "Hatásfok (0.0 – 1.0 vagy %)",
+        efficiency_pct: "Hatásfok (%)",
         cop: "COP / SCOP érték",
+        scop: "SCOP érték",
         flow_rate_lpm: "Térfogatáram (L/perc)",
         quantity: "Darabszám (db)",
         count: "Darabszám (db)",
@@ -42,6 +56,49 @@ window.GlobalEditModule = (() => {
         target_temp_c: "Célhőmérséklet (°C)",
         is_heated: "Fűtött helyiség (1 = igen, 0 = nem)",
         note: "Megjegyzés"
+    };
+
+    const ENUM_OPTIONS = {
+        opening_type: [
+            { value: "window", label: "Ablak" },
+            { value: "door", label: "Ajtó / Teraszajtó" },
+            { value: "garage_door", label: "Garázsajtó" }
+        ],
+        frame_material: [
+            { value: "pvc", label: "Műanyag (PVC)" },
+            { value: "pvc_alu", label: "Műanyag + Alu (PVC+Alu)" },
+            { value: "wood_modern", label: "Korszerű fa" },
+            { value: "wood_alu", label: "Fa-Alumínium" },
+            { value: "wood_old", label: "Régi fa (gerébtokos)" },
+            { value: "alu", label: "Alumínium" }
+        ],
+        glazing_layers: [
+            { value: "0", label: "Nincs üveg (tömör)" },
+            { value: "1", label: "1 rétegű" },
+            { value: "2", label: "2 rétegű" },
+            { value: "3", label: "3 rétegű" }
+        ],
+        gas_lowe: [
+            { value: "none", label: "Nincs üveg" },
+            { value: "air", label: "Levegő (régi)" },
+            { value: "argon_lowe", label: "Argon + Low-E" },
+            { value: "krypton_lowe", label: "Kripton + 2×Low-E" }
+        ],
+        garage_door_type: [
+            { value: "", label: "— Nem garázsajtó —" },
+            { value: "solid_wood", label: "Tömörfa garázsajtó (1,8–2,5 W/m²K)" },
+            { value: "insulated_wood_40", label: "Hőszigetelt fa 40–45 mm, PU/EPS (1,1–1,5 W/m²K)" },
+            { value: "insulated_double_wood", label: "Hőszigetelt kétszárnyú fa (1,2–1,6 W/m²K)" },
+            { value: "thick_wood_60", label: "Vastagított fa 60+ mm (0,8–1,1 W/m²K)" }
+        ],
+        air_gap_mode: [
+            { value: "closed", label: "Zárt légrés (R = 0,18 m²K/W)" },
+            { value: "slightly_ventilated", label: "Enyhén szellőző légrés (R = 0,09 m²K/W)" }
+        ]
+    };
+
+    const OPTIONAL_LOOKUP_EMPTY_LABELS = {
+        secondary_window_type_id: "— Szimpla (nincs belső nyílászáró) —"
     };
 
     const DELETE_FN_TO_TABLE = [
@@ -53,6 +110,7 @@ window.GlobalEditModule = (() => {
         { regex: /deleteHvacComponent\(\s*(\d+)\s*\)/, table: "hvac_components" },
         { regex: /deleteHvac\(\s*(\d+)\s*\)/, table: "hvac_components" },
         { regex: /deleteRoomOpening\(\s*(\d+)\s*\)/, table: "room_openings" },
+        { regex: /deleteOpening\(\s*(\d+)\s*\)/, table: "room_openings" },
         { regex: /deleteRoomEmitter\(\s*(\d+)\s*\)/, table: "room_emitters" },
         { regex: /deleteRoomGenerator\(\s*(\d+)\s*\)/, table: "room_generators" },
         { regex: /deleteRoom\(\s*(\d+)\s*\)/, table: "rooms" }
@@ -87,7 +145,7 @@ window.GlobalEditModule = (() => {
         ].join(";");
 
         modal.innerHTML = `
-            <div style="background:var(--card, #1e293b); border:1px solid var(--border, #334155); border-radius:12px; width:100%; max-width:520px; max-height:90vh; overflow-y:auto; padding:20px; box-shadow:0 20px 45px rgba(0,0,0,0.55);">
+            <div style="background:var(--card, #1e293b); border:1px solid var(--border, #334155); border-radius:12px; width:100%; max-width:540px; max-height:90vh; overflow-y:auto; padding:20px; box-shadow:0 20px 45px rgba(0,0,0,0.55);">
                 <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border, #334155); padding-bottom:10px; margin-bottom:16px;">
                     <h3 id="global-edit-title" style="margin:0; font-size:1.08rem;">✏️ Elem szerkesztése</h3>
                     <button type="button" class="btn btn-secondary" style="padding:4px 10px;" onclick="GlobalEditModule.closeModal()">✕</button>
@@ -159,6 +217,84 @@ window.GlobalEditModule = (() => {
         });
     }
 
+    function syncEditFormVisibility(table) {
+        const form = document.getElementById("global-edit-form");
+        if (!form) return;
+
+        const setFieldVisible = (name, visible) => {
+            const el = form.elements[name];
+            if (el && el.closest(".field")) {
+                el.closest(".field").style.display = visible ? "flex" : "none";
+            }
+        };
+
+        if (table === "window_types") {
+            const opType = form.elements["opening_type"] ? form.elements["opening_type"].value : "window";
+            const layers = form.elements["glazing_layers"] ? (parseInt(form.elements["glazing_layers"].value, 10) || 0) : 2;
+            const isGarage = opType === "garage_door";
+            const hasGlass = layers > 0;
+
+            setFieldVisible("garage_door_type", isGarage);
+            setFieldVisible("frame_material", !isGarage);
+            setFieldVisible("gas_lowe", hasGlass);
+            setFieldVisible("glass_width_cm", hasGlass && opType !== "window");
+            setFieldVisible("glass_height_cm", hasGlass && opType !== "window");
+            setFieldVisible("glass_area_m2", hasGlass && opType !== "window");
+        } else if (table === "room_openings") {
+            const secEl = form.elements["secondary_window_type_id"];
+            const hasSec = Boolean(secEl && secEl.value);
+            setFieldVisible("air_gap_mode", hasSec);
+            // Az opening_type mezőt a backend automatikusan szinkronizálja a window_type_id-ből
+            setFieldVisible("opening_type", false);
+        }
+    }
+
+    function wireDynamicEditHandlers(table) {
+        const form = document.getElementById("global-edit-form");
+        if (!form) return;
+
+        if (table === "window_types") {
+            ["opening_type", "glazing_layers"].forEach((fname) => {
+                const el = form.elements[fname];
+                if (el) {
+                    el.addEventListener("change", () => {
+                        if (fname === "opening_type" && el.value === "garage_door" && form.elements["garage_door_type"] && !form.elements["garage_door_type"].value) {
+                            form.elements["garage_door_type"].value = "solid_wood";
+                        }
+                        if (fname === "glazing_layers" && el.value === "0" && form.elements["gas_lowe"]) {
+                            form.elements["gas_lowe"].value = "none";
+                        } else if (fname === "glazing_layers" && el.value !== "0" && form.elements["gas_lowe"] && form.elements["gas_lowe"].value === "none") {
+                            form.elements["gas_lowe"].value = "argon_lowe";
+                        }
+                        syncEditFormVisibility(table);
+                    });
+                }
+            });
+
+            const autoCalcArea = (wName, hName, aName) => {
+                const wEl = form.elements[wName];
+                const hEl = form.elements[hName];
+                const aEl = form.elements[aName];
+                if (!wEl || !hEl || !aEl) return;
+                const recalc = () => {
+                    const w = parseFloat(wEl.value) || 0;
+                    const h = parseFloat(hEl.value) || 0;
+                    if (w > 0 && h > 0) aEl.value = ((w * h) / 10000).toFixed(2);
+                };
+                wEl.addEventListener("input", recalc);
+                hEl.addEventListener("input", recalc);
+            };
+            autoCalcArea("width_cm", "height_cm", "area_m2");
+            autoCalcArea("glass_width_cm", "glass_height_cm", "glass_area_m2");
+        } else if (table === "room_openings") {
+            const secEl = form.elements["secondary_window_type_id"];
+            if (secEl) {
+                secEl.addEventListener("change", () => syncEditFormVisibility(table));
+            }
+        }
+        syncEditFormVisibility(table);
+    }
+
     async function openEdit(table, id) {
         ensureModal();
         const modal = document.getElementById("global-edit-modal");
@@ -186,10 +322,33 @@ window.GlobalEditModule = (() => {
             const currentVal = data.item[col.name] ?? "";
             const lookupList = data.lookups[col.name];
 
-            if (Array.isArray(lookupList) && lookupList.length > 0) {
-                const options = lookupList.map((opt) =>
+            if (Array.isArray(lookupList) && (lookupList.length > 0 || OPTIONAL_LOOKUP_EMPTY_LABELS[col.name])) {
+                let emptyOpt = "";
+                if (!col.notnull || OPTIONAL_LOOKUP_EMPTY_LABELS[col.name]) {
+                    const emptyLbl = OPTIONAL_LOOKUP_EMPTY_LABELS[col.name] || "— Nincs kiválasztva —";
+                    emptyOpt = `<option value="" ${currentVal === "" || currentVal === null ? "selected" : ""}>${esc(emptyLbl)}</option>`;
+                }
+                const options = emptyOpt + lookupList.map((opt) =>
                     `<option value="${esc(opt.id)}" ${String(opt.id) === String(currentVal) ? "selected" : ""}>${esc(opt.label)}</option>`
                 ).join("");
+                return `
+                    <div class="field">
+                        <label>${esc(label)}</label>
+                        <select name="${esc(col.name)}" style="width:100%;">${options}</select>
+                    </div>
+                `;
+            }
+
+            if (ENUM_OPTIONS[col.name]) {
+                const opts = ENUM_OPTIONS[col.name];
+                const curStr = String(currentVal ?? "");
+                const hasMatch = opts.some((o) => String(o.value) === curStr);
+                let options = opts.map((o) =>
+                    `<option value="${esc(o.value)}" ${String(o.value) === curStr ? "selected" : ""}>${esc(o.label)}</option>`
+                ).join("");
+                if (curStr && !hasMatch) {
+                    options = `<option value="${esc(curStr)}" selected>${esc(curStr)}</option>` + options;
+                }
                 return `
                     <div class="field">
                         <label>${esc(label)}</label>
@@ -209,6 +368,8 @@ window.GlobalEditModule = (() => {
                 </div>
             `;
         }).join("");
+
+        wireDynamicEditHandlers(table);
     }
 
     function closeModal() {
@@ -261,6 +422,9 @@ window.GlobalEditModule = (() => {
                 await window[fnName]();
                 if (fnName === "loadAllSettings") break;
             }
+        }
+        if (window.EntityGroupingModule && typeof window.EntityGroupingModule.loadMetadata === "function") {
+            window.EntityGroupingModule.loadMetadata();
         }
         injectEditButtons();
     }

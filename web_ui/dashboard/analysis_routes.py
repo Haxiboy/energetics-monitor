@@ -6,7 +6,10 @@ from fastapi import APIRouter
 from core_engine.ha_processor import ensure_telemetry_tables
 from core_engine.heating_physics import ensure_hvac_power_tables, get_emitter_manifold_map
 from core_engine.param_calibrator import (
+    compute_effective_opening_specs,
+    compute_opening_thermal_specs,
     ensure_calibration_tables,
+    ensure_opening_schema,
     get_db,
     run_full_calibration,
 )
@@ -44,6 +47,8 @@ U_TARGETS = {
     "roof": 0.17,
     "floor": 0.30,
     "window": 1.15,
+    "door": 1.45,
+    "garage_door": 1.45,
 }
 
 # Éves fűtési foknap-egyenérték (téli és átmeneti időszak egyensúlyi súlyozással, ~2350 K·nap)
@@ -88,54 +93,27 @@ def _extract_opening_area(row: Dict[str, Any]) -> float:
     return 0.0
 
 
-def _extract_opening_u(row: Dict[str, Any]) -> Optional[float]:
-    for key in ("u_value", "u_wm2k", "uw", "u_val", "u_window", "thermal_transmittance"):
-        val = safe_float(row.get(key))
-        if val is not None and val > 0.1:
-            return round(val, 2)
-
+def _extract_opening_u(
+    row: Dict[str, Any],
+    secondary_row: Optional[Dict[str, Any]] = None,
+    air_gap_mode: str = "closed",
+) -> Optional[float]:
     if (
-        row.get("glazing_layers") is None
+        secondary_row is None
+        and row.get("glazing_layers") is None
         and not row.get("frame_material")
         and not row.get("gas_lowe")
+        and not row.get("garage_door_type")
+        and str(row.get("opening_type") or "").strip().lower() != "garage_door"
     ):
+        for key in ("u_value", "u_wm2k", "uw", "u_val", "u_window", "thermal_transmittance"):
+            val = safe_float(row.get(key))
+            if val is not None and val > 0.1:
+                return round(val, 2)
         return None
 
-    layers = int(safe_float(row.get("glazing_layers")) or 2)
-    gas_lowe = str(row.get("gas_lowe") or "").strip().lower()
-    has_lowe = "lowe" in gas_lowe
-    has_argon = "argon" in gas_lowe or "krypton" in gas_lowe
-
-    if layers >= 3:
-        u_g = 0.65 if has_lowe else 1.60
-    elif layers == 2:
-        if has_lowe:
-            u_g = 1.10
-        elif has_argon:
-            u_g = 1.40
-        else:
-            u_g = 2.70
-    else:
-        u_g = 5.70
-
-    frame = str(row.get("frame_material") or "pvc").strip().lower()
-    op_type = str(row.get("opening_type") or "window").strip().lower()
-    frame_fraction = 0.45 if op_type == "door" else 0.28
-
-    if frame == "pvc":
-        u_f = 1.30
-    elif frame == "wood_old":
-        u_f = 2.20
-    elif "wood" in frame or "fa" in frame:
-        u_f = 1.45
-    elif "alu" in frame:
-        u_f = 2.10
-    else:
-        u_f = 1.50
-
-    spacer_correction = 0.08 if has_lowe else 0.12
-    u_w = ((1.0 - frame_fraction) * u_g) + (frame_fraction * u_f) + spacer_correction
-    return round(u_w, 2)
+    specs = compute_effective_opening_specs(row, secondary_wt=secondary_row, air_gap_mode=air_gap_mode)
+    return round(float(specs["u_w"]), 2)
 
 
 def _split_opaque_losses(
@@ -229,26 +207,46 @@ def _analyze_room_openings(
         )
         cat = catalog_by_id.get(int(cat_id), {}) if cat_id is not None else {}
 
+        sec_id = lk.get("secondary_window_type_id")
+        sec_cat = (
+            catalog_by_id.get(int(sec_id))
+            if (sec_id is not None and str(sec_id).strip() != "")
+            else None
+        )
+        air_gap_mode = str(lk.get("air_gap_mode") or "closed").strip().lower()
+
         merged = dict(cat)
         for k, v in lk.items():
+            # Ne írjuk felül a katalógus valós opening_type-ját a room_openings alapértelmezett 'window'-jával
+            if k == "opening_type" and cat.get("opening_type"):
+                continue
             if v is not None and v != "":
                 merged[k] = v
 
         qty = safe_float(lk.get("quantity") or lk.get("count")) or 1.0
-        area_one = _extract_opening_area(lk) or _extract_opening_area(cat)
+        area_one = _extract_opening_area(cat) or _extract_opening_area(lk)
+        if area_one <= 0.0 and sec_cat:
+            area_one = _extract_opening_area(sec_cat)
         total_area = area_one * qty
-        u_val = _extract_opening_u(merged)
-        op_name = str(
+        u_val = _extract_opening_u(merged, secondary_row=sec_cat, air_gap_mode=air_gap_mode)
+
+        base_name = str(
             lk.get("name")
             or cat.get("name")
-            or lk.get("opening_type")
-            or cat.get("opening_type")
+            or merged.get("opening_type")
             or "Nyílászáró"
         )
-        boundary = str(lk.get("boundary") or cat.get("boundary") or "").strip().lower()
+        if sec_cat:
+            op_name = f"{base_name} + {sec_cat.get('name') or 'Belső nyílászáró'} (dupla)"
+        else:
+            op_name = base_name
 
+        boundary = str(lk.get("boundary") or cat.get("boundary") or "").strip().lower()
         if boundary in ("interior", "internal", "heated"):
             continue
+
+        op_type = str(merged.get("opening_type") or "window").strip().lower()
+        u_target = U_TARGETS.get(op_type, U_TARGETS["window"])
 
         if u_val is not None:
             resolved_u_count += 1
@@ -256,8 +254,8 @@ def _analyze_room_openings(
                 weighted_u_num += u_val * total_area
                 weighted_u_den += total_area
 
-        if u_val is not None and u_val > U_TARGETS["window"] * 1.08:
-            target_u = 0.95
+        if u_val is not None and u_val > u_target * 1.08:
+            target_u = 1.10 if op_type in ("door", "garage_door") else 0.95
             est_area = total_area if total_area > 0.1 else 1.2 * qty
             saved_wk = round(max(0.0, (u_val - target_u) * est_area), 2)
             weak_entries.append({
@@ -721,13 +719,13 @@ def _build_recommendations(
             "title": f"Gyengébb szigetelésű nyílászárók javítása / cseréje ({room_list_str})",
             "problem": (
                 f"Bár az egész házra vetített ablakveszteség aránya mérsékelt ({round((h_win / h_effective_wk) * 100.0, 1) if h_effective_wk > 0 else 0}%), "
-                f"egyes helyiségekben a nyílászárók a KNE {U_TARGETS['window']:.2f} W/m²K határ felett veszítenek hőt: "
+                f"egyes helyiségekben a nyílászárók a KNE referencia határ felett veszítenek hőt: "
                 + "; ".join(detail_bits)
                 + ". Ezek lokális hideg-leáramlást, huzatérzetet és párásodást okoznak."
             ),
             "action": (
                 "Rövid távon EPDM gumitömítés-csere, vasalat- és záródási erő beszabályozása, valamint belső/külső kávák szigetelése; "
-                "tartós megoldásként 3 rétegű melegperemes üvegezésre (Ug ≤ 0,6 / Uw ≤ 0,9 W/m²K) vagy teljes nyílászáró-cserére érdemes váltani."
+                "tartós megoldásként 3 rétegű melegperemes üvegezésre (Ug ≤ 0,6 / Uw ≤ 0,9 W/m²K) vagy hőszigetelt nyílászáróra érdemes váltani."
             ),
             "saving_label": f"~{tot_saved_wk} W/K csökkenés • ~{int(saved_kwh_y):,} kWh/év + huzatmentes komfort".replace(",", " "),
             "saved_kwh_y": saved_kwh_y,
@@ -962,6 +960,7 @@ def get_building_energy_analysis(recalc: bool = True) -> Dict[str, Any]:
     conn = get_db()
     try:
         ensure_calibration_tables(conn)
+        ensure_opening_schema(conn)
         ensure_hvac_power_tables(conn)
         ensure_roi_tables(conn)
     finally:

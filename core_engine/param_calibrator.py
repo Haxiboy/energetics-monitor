@@ -11,6 +11,26 @@ from typing import Any, Dict, List, Optional
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "data", "energy_analytics.db")
 
+# Garázsajtó altípusok: (megnevezés, U_mag [W/m²K], perem hőhíd Ψ [W/mK], U_min, U_max, középső illesztési hézag?)
+GARAGE_DOOR_SPECS = {
+    "solid_wood": (
+        "Tömörfa garázsajtó",
+        1.85, 0.22, 1.80, 2.50, False,
+    ),
+    "insulated_wood_40": (
+        "Hőszigetelt fa garázsajtó (40–45 mm, PU/EPS)",
+        1.05, 0.16, 1.10, 1.50, False,
+    ),
+    "insulated_double_wood": (
+        "Hőszigetelt kétszárnyú fa garázsajtó",
+        1.08, 0.16, 1.20, 1.60, True,
+    ),
+    "thick_wood_60": (
+        "Vastagított fa garázsajtó (60+ mm)",
+        0.76, 0.12, 0.80, 1.10, False,
+    ),
+}
+
 
 def get_db(db_path: str = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, timeout=30.0, check_same_thread=False)
@@ -21,7 +41,41 @@ def get_db(db_path: str = DB_PATH) -> sqlite3.Connection:
     return conn
 
 
+def ensure_opening_schema(conn: sqlite3.Connection) -> None:
+    """Biztonságosan bővíti a window_types és room_openings táblákat az új nyílászáró-oszlopokkal."""
+    try:
+        wt_exists = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='window_types'"
+        ).fetchone()
+        if wt_exists:
+            wt_cols = {r[1] for r in conn.execute("PRAGMA table_info(window_types)").fetchall()}
+            for cname, cdef in [
+                ("glass_width_cm", "REAL DEFAULT 0"),
+                ("glass_height_cm", "REAL DEFAULT 0"),
+                ("glass_area_m2", "REAL DEFAULT 0"),
+                ("garage_door_type", "TEXT DEFAULT ''"),
+            ]:
+                if cname not in wt_cols:
+                    conn.execute(f"ALTER TABLE window_types ADD COLUMN {cname} {cdef}")
+
+        ro_exists = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='room_openings'"
+        ).fetchone()
+        if ro_exists:
+            ro_cols = {r[1] for r in conn.execute("PRAGMA table_info(room_openings)").fetchall()}
+            for cname, cdef in [
+                ("secondary_window_type_id", "INTEGER DEFAULT NULL"),
+                ("air_gap_mode", "TEXT DEFAULT 'closed'"),
+            ]:
+                if cname not in ro_cols:
+                    conn.execute(f"ALTER TABLE room_openings ADD COLUMN {cname} {cdef}")
+        conn.commit()
+    except sqlite3.Error:
+        pass
+
+
 def ensure_calibration_tables(conn: sqlite3.Connection) -> None:
+    ensure_opening_schema(conn)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS hvac_math_params (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -138,6 +192,281 @@ def _to_float(val: Any) -> Optional[float]:
         return float(s)
     except ValueError:
         return None
+
+
+def _normalize_frame_material(raw: Any) -> str:
+    f = str(raw or "pvc").strip().lower().replace(" ", "")
+    if f in ("pvc_alu", "pvc+alu", "pvc-alu", "pvcalu", "alu_pvc", "alu+pvc"):
+        return "pvc_alu"
+    if f in ("wood_alu", "wood+alu", "fa+alu", "fa_alu"):
+        return "wood_alu"
+    if f == "wood_old" or ("old" in f and ("wood" in f or "fa" in f)):
+        return "wood_old"
+    if "wood" in f or f == "fa" or "fa_" in f:
+        return "wood"
+    if "alu" in f:
+        return "alu"
+    if "pvc" in f or "műanyag" in f or "muanyag" in f:
+        return "pvc"
+    return f or "pvc"
+
+
+def _normalize_garage_subtype(wt: Dict[str, Any]) -> str:
+    raw = str(wt.get("garage_door_type") or "").strip().lower()
+    if raw in GARAGE_DOOR_SPECS:
+        return raw
+    blob = f"{raw} {wt.get('frame_material') or ''} {wt.get('name') or ''}".lower()
+    if any(k in blob for k in ("thick_wood_60", "60+", "60 mm", "60mm", "vastag")):
+        return "thick_wood_60"
+    if any(k in blob for k in ("insulated_double_wood", "kétszárny", "ketszarny", "double")):
+        return "insulated_double_wood"
+    if any(k in blob for k in ("insulated_wood_40", "hőszigetelt", "hoszigetelt", "40–45", "40-45", "pu", "polisztirol")):
+        return "insulated_wood_40"
+    return "solid_wood"
+
+
+def compute_opening_thermal_specs(wt: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Méretfüggő épületfizikai U-érték és szoláris paraméter számítás (EN ISO 10077-1 közelítés).
+    Támogatja:
+      - window, door, garage_door kategóriák
+      - keretanyagok: pvc, pvc_alu (pvc+alu), wood, wood_old, wood_alu, alu
+      - üveg nélküli ajtók / garázsajtók (glazing_layers == 0 vagy gas_lowe == 'none')
+      - egyedi üvegméret (glass_width_cm, glass_height_cm, glass_area_m2)
+      - 4 garázsajtó altípus méretfüggő peremhatással
+    """
+    op_type = str(wt.get("opening_type") or "window").strip().lower()
+    if op_type in ("garage", "garazsajto", "garázsajtó"):
+        op_type = "garage_door"
+
+    w_cm = _to_float(wt.get("width_cm")) or 0.0
+    h_cm = _to_float(wt.get("height_cm")) or 0.0
+    w_m = w_cm / 100.0 if w_cm > 0 else (_to_float(wt.get("width_m")) or 0.0)
+    h_m = h_cm / 100.0 if h_cm > 0 else (_to_float(wt.get("height_m")) or 0.0)
+
+    area_m2 = _to_float(wt.get("area_m2") or wt.get("surface_m2")) or 0.0
+    if area_m2 <= 0.0 and w_m > 0.0 and h_m > 0.0:
+        area_m2 = w_m * h_m
+    if (w_m <= 0.0 or h_m <= 0.0) and area_m2 > 0.0:
+        if op_type == "door":
+            w_m = min(1.1, max(0.75, math.sqrt(area_m2 * 0.48)))
+            h_m = area_m2 / w_m
+        elif op_type == "garage_door":
+            h_m = 2.1
+            w_m = max(1.0, area_m2 / h_m)
+        else:
+            w_m = math.sqrt(area_m2)
+            h_m = w_m
+
+    explicit_u = None
+    for k in ("u_value", "u_wm2k", "uw", "u_val", "u_window", "thermal_transmittance"):
+        val = _to_float(wt.get(k))
+        if val is not None and val > 0.1:
+            explicit_u = val
+            break
+
+    raw_layers = _to_float(wt.get("glazing_layers"))
+    gas_lowe = str(wt.get("gas_lowe") or "").strip().lower()
+    if raw_layers is not None:
+        layers = int(round(raw_layers))
+    else:
+        layers = 0 if op_type == "garage_door" else 2
+
+    if gas_lowe in ("none", "nincs", "no_glass", "solid", "tomor", "tömör"):
+        layers = 0
+
+    has_glass = layers > 0
+    has_lowe = "lowe" in gas_lowe
+    has_argon = "argon" in gas_lowe or "krypton" in gas_lowe
+
+    if layers >= 3:
+        u_g = 0.65 if has_lowe else 1.60
+        g_val = 0.52 if has_lowe else 0.68
+        psi_g = 0.040 if has_lowe else 0.060
+    elif layers == 2:
+        if has_lowe:
+            u_g = 1.10
+            g_val = 0.62
+            psi_g = 0.045
+        elif has_argon:
+            u_g = 1.40
+            g_val = 0.72
+            psi_g = 0.055
+        else:
+            u_g = 2.70
+            g_val = 0.76
+            psi_g = 0.065
+    elif layers == 1:
+        u_g = 5.70
+        g_val = 0.85
+        psi_g = 0.070
+    else:
+        u_g = 0.0
+        g_val = 0.0
+        psi_g = 0.0
+
+    gw_cm = _to_float(wt.get("glass_width_cm")) or 0.0
+    gh_cm = _to_float(wt.get("glass_height_cm")) or 0.0
+    ga_explicit = _to_float(wt.get("glass_area_m2")) or 0.0
+
+    glass_area_m2 = 0.0
+    glass_perim_m = 0.0
+
+    if has_glass and area_m2 > 0.0:
+        if gw_cm > 0.0 and gh_cm > 0.0:
+            gw_m = gw_cm / 100.0
+            gh_m = gh_cm / 100.0
+            glass_area_m2 = min(area_m2 * 0.92, gw_m * gh_m)
+            glass_perim_m = 2.0 * (gw_m + gh_m)
+        elif ga_explicit > 0.0:
+            glass_area_m2 = min(area_m2 * 0.92, ga_explicit)
+            glass_perim_m = 4.0 * math.sqrt(glass_area_m2)
+        else:
+            frame_norm = _normalize_frame_material(wt.get("frame_material"))
+            if op_type == "window":
+                bf = 0.12 if frame_norm in ("pvc_alu", "wood_old") else 0.115
+                mullion = 0.11 if w_m >= 1.35 else 0.0
+                gw_m = max(0.0, w_m - 2.0 * bf - mullion)
+                gh_m = max(0.0, h_m - 2.0 * bf)
+                glass_area_m2 = min(area_m2 * 0.85, gw_m * gh_m)
+                if mullion > 0.0 and gw_m > 0.0 and gh_m > 0.0:
+                    glass_perim_m = 2.0 * (gw_m + 2.0 * gh_m)
+                elif gw_m > 0.0 and gh_m > 0.0:
+                    glass_perim_m = 2.0 * (gw_m + gh_m)
+            elif op_type == "door":
+                gw_m = max(0.0, w_m - 0.30)
+                gh_m = max(0.0, h_m - 0.65)
+                glass_area_m2 = min(area_m2 * 0.65, gw_m * gh_m)
+                if gw_m > 0.0 and gh_m > 0.0:
+                    glass_perim_m = 2.0 * (gw_m + gh_m)
+            else:
+                glass_area_m2 = area_m2 * 0.12
+                glass_perim_m = 4.0 * math.sqrt(glass_area_m2)
+
+    opaque_area_m2 = max(0.0, area_m2 - glass_area_m2)
+    glass_fraction = (glass_area_m2 / area_m2) if area_m2 > 0.0 else 0.0
+
+    garage_subtype = ""
+    if op_type == "garage_door":
+        garage_subtype = _normalize_garage_subtype(wt)
+        _, u_core, psi_edge, u_min, u_max, has_center = GARAGE_DOOR_SPECS[garage_subtype]
+        perim_m = 2.0 * (w_m + h_m) if (w_m > 0.0 and h_m > 0.0) else (4.0 * math.sqrt(max(area_m2, 1.0)))
+        edge_len = perim_m + (h_m if has_center else 0.0)
+        u_opaque_raw = u_core + (psi_edge * edge_len / max(area_m2, 1.0))
+        u_opaque = min(u_max, max(u_min, u_opaque_raw))
+    else:
+        frame_norm = _normalize_frame_material(wt.get("frame_material"))
+        if frame_norm == "pvc_alu":
+            u_frame = 1.25
+            u_door_panel = 1.15
+        elif frame_norm == "pvc":
+            u_frame = 1.30
+            u_door_panel = 1.25
+        elif frame_norm == "wood_old":
+            u_frame = 2.20
+            u_door_panel = 2.40
+        elif frame_norm == "wood_alu":
+            u_frame = 1.35
+            u_door_panel = 1.25
+        elif frame_norm == "wood":
+            u_frame = 1.45
+            u_door_panel = 1.55
+        elif frame_norm == "alu":
+            u_frame = 2.10
+            u_door_panel = 1.75
+        else:
+            u_frame = 1.50
+            u_door_panel = 1.50
+
+        if op_type == "door":
+            bf_door = 0.115
+            inner_w = max(0.0, w_m - 2.0 * bf_door)
+            inner_h = max(0.0, h_m - 2.0 * bf_door)
+            inner_area = min(area_m2, inner_w * inner_h)
+            frame_only_area = max(0.0, area_m2 - inner_area)
+            panel_only_area = max(0.0, opaque_area_m2 - frame_only_area)
+            if opaque_area_m2 > 0.01:
+                u_opaque = ((frame_only_area * u_frame) + (panel_only_area * u_door_panel)) / opaque_area_m2
+            else:
+                u_opaque = u_frame
+        else:
+            u_opaque = u_frame
+
+    if explicit_u is not None:
+        u_w = explicit_u
+    elif area_m2 > 0.01:
+        u_w = ((glass_area_m2 * u_g) + (opaque_area_m2 * u_opaque) + (glass_perim_m * psi_g)) / area_m2
+    else:
+        if op_type == "garage_door" or not has_glass:
+            u_w = u_opaque
+        else:
+            ff = 0.45 if op_type == "door" else 0.28
+            u_w = ((1.0 - ff) * u_g) + (ff * u_opaque) + (0.08 if has_lowe else 0.12)
+
+    return {
+        "opening_type": op_type,
+        "garage_door_type": garage_subtype,
+        "area_m2": round(area_m2, 3),
+        "glass_area_m2": round(glass_area_m2, 3),
+        "opaque_area_m2": round(opaque_area_m2, 3),
+        "glass_fraction": round(glass_fraction, 3),
+        "has_glass": has_glass and (glass_area_m2 > 0.005 or area_m2 <= 0.01),
+        "u_w": round(u_w, 2),
+        "g_val": round(g_val, 3) if has_glass else 0.0,
+    }
+
+
+def compute_effective_opening_specs(
+    primary_wt: Dict[str, Any],
+    secondary_wt: Optional[Dict[str, Any]] = None,
+    air_gap_mode: str = "closed",
+) -> Dict[str, Any]:
+    """
+    Szimpla vagy dupla (külső + belső sík, légréssel sorba kötött) nyílászáró effektív hőátbocsátása.
+    Dupla nyílászárónál a nyílás felülete csak egyszer számít, az U-érték soros hőellenállásból adódik:
+      R_eff = 1/U_külső + 1/U_belső - (R_si + R_se) + R_légrés
+    """
+    p = compute_opening_thermal_specs(primary_wt)
+    if not secondary_wt:
+        p["is_double"] = False
+        return p
+
+    s = compute_opening_thermal_specs(secondary_wt)
+    eff_area = p["area_m2"] if p["area_m2"] > 0.0 else s["area_m2"]
+    u1 = max(0.15, float(p["u_w"]))
+    u2 = max(0.15, float(s["u_w"]))
+
+    mode = str(air_gap_mode or "closed").strip().lower()
+    r_gap = 0.09 if mode in ("slightly_ventilated", "ventilated", "leaky") else 0.18
+    r_eff = (1.0 / u1) + (1.0 / u2) - 0.17 + r_gap
+    u_eff = 1.0 / max(0.25, r_eff)
+
+    if p["has_glass"] and s["has_glass"]:
+        eff_glass_frac = min(p["glass_fraction"], s["glass_fraction"])
+        eff_glass_area = eff_area * eff_glass_frac
+        eff_g = round(p["g_val"] * s["g_val"] * 0.88, 3)
+        eff_has_glass = True
+    else:
+        eff_glass_frac = 0.0
+        eff_glass_area = 0.0
+        eff_g = 0.0
+        eff_has_glass = False
+
+    return {
+        "opening_type": p["opening_type"],
+        "garage_door_type": p.get("garage_door_type") or s.get("garage_door_type") or "",
+        "area_m2": round(eff_area, 3),
+        "glass_area_m2": round(eff_glass_area, 3),
+        "opaque_area_m2": round(max(0.0, eff_area - eff_glass_area), 3),
+        "glass_fraction": round(eff_glass_frac, 3),
+        "has_glass": eff_has_glass,
+        "u_w": round(u_eff, 2),
+        "g_val": eff_g,
+        "is_double": True,
+        "primary_u_w": p["u_w"],
+        "secondary_u_w": s["u_w"],
+        "air_gap_mode": mode,
+    }
 
 
 def _read_rows(conn: sqlite3.Connection, table: str) -> List[Dict[str, Any]]:
@@ -659,7 +988,7 @@ def _calibrate_emitters(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
 
 
 def _calibrate_windows(conn: sqlite3.Connection) -> Dict[str, Any]:
-    w_types = {w["id"]: w for w in _read_rows(conn, "window_types") if "id" in w}
+    w_types = {int(w["id"]): w for w in _read_rows(conn, "window_types") if w.get("id") is not None}
     openings = _read_rows(conn, "room_openings")
     unheated_room_ids = {
         int(r["id"])
@@ -682,63 +1011,33 @@ def _calibrate_windows(conn: sqlite3.Connection) -> Dict[str, Any]:
     total_win_area = 0.0
 
     for op in openings:
-        wt_id = op.get("window_type_id")
+        wt_id_raw = op.get("window_type_id")
+        if wt_id_raw is None:
+            continue
+        wt_id = int(wt_id_raw)
         wt = w_types.get(wt_id)
         if not wt:
             continue
 
+        sec_id_raw = op.get("secondary_window_type_id")
+        sec_wt = w_types.get(int(sec_id_raw)) if (sec_id_raw is not None and str(sec_id_raw).strip() != "") else None
+        air_gap_mode = str(op.get("air_gap_mode") or "closed").strip().lower()
+
+        # Ha a room_openings megadta az opening_type-ot és a katalógusban üres, fallback
+        primary_eff = dict(wt)
+        if not primary_eff.get("opening_type") and op.get("opening_type"):
+            primary_eff["opening_type"] = op.get("opening_type")
+
+        specs = compute_effective_opening_specs(primary_eff, secondary_wt=sec_wt, air_gap_mode=air_gap_mode)
         qty = _to_float(op.get("quantity")) or 1.0
-
-        single_area = _to_float(wt.get("area_m2")) or 0.0
-        if single_area <= 0.0:
-            w_cm = _to_float(wt.get("width_cm")) or 0.0
-            h_cm = _to_float(wt.get("height_cm")) or 0.0
-            single_area = (w_cm / 100.0) * (h_cm / 100.0)
-
+        single_area = float(specs["area_m2"] or 0.0)
         area = single_area * qty
         if area <= 0.0:
             continue
 
-        layers = int(_to_float(wt.get("glazing_layers")) or 2)
-        gas_lowe = str(wt.get("gas_lowe") or "").strip().lower()
-        has_lowe = "lowe" in gas_lowe
-        has_argon = "argon" in gas_lowe or "krypton" in gas_lowe
-
-        if layers >= 3:
-            u_g = 0.65 if has_lowe else 1.60
-            g_val = 0.52 if has_lowe else 0.68
-        elif layers == 2:
-            if has_lowe:
-                u_g = 1.10
-                g_val = 0.62
-            elif has_argon:
-                u_g = 1.40
-                g_val = 0.72
-            else:
-                u_g = 2.70
-                g_val = 0.76
-        else:
-            u_g = 5.70
-            g_val = 0.85
-
-        frame = str(wt.get("frame_material") or "pvc").strip().lower()
-        # A window_types tábla típusát részesítjük előnyben, mert a room_openings alapértelmezettje gyakran 'window'
-        op_type = str(wt.get("opening_type") or op.get("opening_type") or "window").strip().lower()
-        frame_fraction = 0.45 if op_type == "door" else 0.28
-
-        if frame == "pvc":
-            u_f = 1.30
-        elif frame == "wood_old":
-            u_f = 2.20
-        elif "wood" in frame or "fa" in frame:
-            u_f = 1.45
-        elif "alu" in frame:
-            u_f = 2.10
-        else:
-            u_f = 1.50
-
-        spacer_correction = 0.08 if has_lowe else 0.12
-        u_w = ((1.0 - frame_fraction) * u_g) + (frame_fraction * u_f) + spacer_correction
+        u_w = float(specs["u_w"])
+        g_val = float(specs["g_val"])
+        glass_area_total = float(specs["glass_area_m2"]) * qty
 
         note_tokens = re.split(r"[\s,;/\-]+", str(op.get("note") or "").strip().lower())
         orient_w = 0.62
@@ -748,7 +1047,7 @@ def _calibrate_windows(conn: sqlite3.Connection) -> Dict[str, Any]:
                 break
 
         h_item = area * u_w
-        sol_item = area * (1.0 - frame_fraction) * g_val * orient_w
+        sol_item = (glass_area_total * g_val * orient_w) if specs["has_glass"] else 0.0
 
         rid = op.get("room_id")
         is_room_heated = (rid is None) or (int(rid) not in unheated_room_ids)
@@ -769,13 +1068,22 @@ def _calibrate_windows(conn: sqlite3.Connection) -> Dict[str, Any]:
                 entry["solar_aperture_m2"] += sol_item
                 entry["area_m2"] += area
 
+        display_name = str(wt.get("name") or "Nyílászáró")
+        if sec_wt:
+            display_name = f"{display_name} + {sec_wt.get('name') or 'Belső nyílászáró'} (dupla)"
+
         openings_calibrated.append({
             "opening_id": op.get("id"),
             "room_id": rid,
             "window_type_id": wt_id,
-            "name": wt.get("name"),
+            "secondary_window_type_id": int(sec_id_raw) if sec_wt else None,
+            "is_double": bool(sec_wt),
+            "air_gap_mode": air_gap_mode if sec_wt else None,
+            "opening_type": specs["opening_type"],
+            "name": display_name,
             "quantity": qty,
             "area_m2": round(area, 2),
+            "glass_area_m2": round(glass_area_total, 2),
             "u_w_wm2k": round(u_w, 2),
             "h_wk": round(h_item if is_room_heated else 0.0, 2),
             "solar_aperture_m2": round(sol_item if is_room_heated else 0.0, 2),
@@ -892,7 +1200,6 @@ def _calibrate_envelope_and_rooms(
     u_floor = _to_float(b.get("floor_u_value")) or round(1.0 / r_floor, 3)
     b_floor = 0.50
 
-    # Folytonos lábazati vonalmenti hőhíd tényező [W/(m·K)]: minden cm szigetelés láthatóan javítja
     if plinth_ins_cm <= 0:
         psi_plinth = 0.75
     else:
@@ -925,7 +1232,6 @@ def _calibrate_envelope_and_rooms(
             rid,
             {"h_windows_wk": 0.0, "solar_aperture_m2": 0.0, "area_m2": 0.0},
         )
-        # A nyílászárók felületét levonjuk a nettó külső falfelületből
         ext_wall_area = max(0.0, (perimeter_m * share) * height - r_win["area_m2"])
 
         if is_heated:

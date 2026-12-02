@@ -17,10 +17,12 @@ from core_engine.heating_physics import (
     compute_interlock_labels,
     ensure_hvac_power_tables,
     get_ac_unit_specs_map,
+    get_electric_heater_specs_map,
     get_emitter_manifold_map,
     get_fancoil_fan_specs_map,
     get_hvac_estimation_settings,
     save_ac_unit_spec,
+    save_electric_heater_spec,
     save_emitter_manifold_link,
     save_fancoil_fan_spec,
     save_hvac_estimation_settings,
@@ -31,7 +33,7 @@ from core_engine.param_calibrator import (
     get_db,
     resolve_operational_thresholds,
 )
-from web_ui.dashboard.common import safe_float
+from web_ui.dashboard.common import _fetch_ha_states_map, safe_float
 
 router = APIRouter()
 
@@ -56,6 +58,14 @@ class AcUnitPowerSpecPayload(BaseModel):
     calc_mode: str = Field(DEFAULT_AC_CALC_MODE)
     scop: float = Field(DEFAULT_AC_SCOP, ge=1.2, le=7.0)
     load_ratio: float = Field(DEFAULT_MODULATION_RATIO, ge=0.10, le=1.0)
+
+
+class ElectricHeaterPowerSpecPayload(BaseModel):
+    manual_w: float = Field(0.0, ge=0.0, le=20000.0)
+    level1_w: float = Field(0.0, ge=0.0, le=20000.0)
+    level2_w: float = Field(0.0, ge=0.0, le=20000.0)
+    level3_w: float = Field(0.0, ge=0.0, le=20000.0)
+    level_entity_id: str = Field("")
 
 
 class EmitterManifoldLinkPayload(BaseModel):
@@ -133,6 +143,67 @@ def _list_ac_unit_configs(
                 "state": gen.get("state"),
                 "is_heating": bool(gen.get("is_heating")),
             })
+    return out
+
+
+def _list_electric_unit_configs(
+    conn,
+    rooms: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    ensure_hvac_power_tables(conn)
+    elec_specs = get_electric_heater_specs_map(conn)
+
+    out: List[Dict[str, Any]] = []
+    for rm in rooms:
+        for gen in rm.get("generators") or []:
+            if str(gen.get("kind") or "").lower() != "electric":
+                continue
+            lid = int(gen.get("link_id") or -1)
+            spec = elec_specs.get(lid) or {}
+            out.append({
+                "link_id": lid,
+                "generator_id": gen.get("generator_id"),
+                "room_id": rm["room_id"],
+                "room_name": rm["name"],
+                "name": gen["name"],
+                "nominal_kw": round(float(gen.get("nominal_kw") or 0.0), 2),
+                "manual_w": round(float(spec.get("manual_w") or 0.0), 1),
+                "level1_w": round(float(spec.get("level1_w") or 0.0), 1),
+                "level2_w": round(float(spec.get("level2_w") or 0.0), 1),
+                "level3_w": round(float(spec.get("level3_w") or 0.0), 1),
+                "level_entity_id": str(spec.get("level_entity_id") or "").strip(),
+                "detected_level": gen.get("detected_level"),
+                "detected_level_entity_id": gen.get("detected_level_entity_id"),
+                "detected_level_source": gen.get("detected_level_source") or "",
+                "has_power_meter": bool(gen.get("has_power_meter")),
+                "measured_entity_ids": gen.get("measured_entity_ids") or [],
+                "state": gen.get("state"),
+                "is_heating": bool(gen.get("is_heating")),
+            })
+    return out
+
+
+def _list_level_entity_candidates(conn) -> List[Dict[str, Any]]:
+    """Összegyűjti a HA-ból a választható fokozat-segédentitásokat (select.*, input_select.*, number.*, input_number.*)."""
+    cfg_row = conn.execute("SELECT ha_url, ha_token FROM ha_config WHERE id = 1").fetchone()
+    if not cfg_row or not cfg_row["ha_url"] or not cfg_row["ha_token"]:
+        return []
+
+    states_map = _fetch_ha_states_map(cfg_row["ha_url"], cfg_row["ha_token"]) or {}
+    out: List[Dict[str, Any]] = []
+    for eid, st_obj in states_map.items():
+        if not eid.startswith(("select.", "input_select.", "number.", "input_number.")):
+            continue
+        attrs = st_obj.get("attributes") or {}
+        fname = str(attrs.get("friendly_name") or eid).strip()
+        options = attrs.get("options") if isinstance(attrs.get("options"), list) else []
+        out.append({
+            "entity_id": eid,
+            "friendly_name": fname,
+            "state": str(st_obj.get("state") or ""),
+            "options": [str(o) for o in options[:8]],
+        })
+    out.sort(key=lambda x: x["friendly_name"].lower())
     return out
 
 
@@ -227,7 +298,10 @@ def get_heating_power_config() -> Dict[str, Any]:
             lookback_hours=72,
             fallback_w=float(est_cfg.get("house_base_load_w", 150.0)),
         )
-        ac_units = _list_ac_unit_configs(conn, live.get("rooms") or [], est_cfg)
+        rooms = live.get("rooms") or []
+        ac_units = _list_ac_unit_configs(conn, rooms, est_cfg)
+        electric_units = _list_electric_unit_configs(conn, rooms)
+        level_candidates = _list_level_entity_candidates(conn)
         base_status = _build_base_load_status(live.get("electrical") or {}, est_cfg, auto_base, ac_units)
         return {
             "estimation_settings": est_cfg,
@@ -235,6 +309,8 @@ def get_heating_power_config() -> Dict[str, Any]:
             "base_load_status": base_status,
             "fancoils": _list_fancoil_configs(conn),
             "ac_units": ac_units,
+            "electric_units": electric_units,
+            "level_entity_candidates": level_candidates,
         }
     finally:
         conn.close()
@@ -289,6 +365,24 @@ def update_ac_unit_power_config(link_id: int, payload: AcUnitPowerSpecPayload) -
         conn.close()
 
 
+@router.post("/heating/power-config/electric/{link_id}")
+def update_electric_unit_power_config(link_id: int, payload: ElectricHeaterPowerSpecPayload) -> Dict[str, Any]:
+    conn = get_db()
+    try:
+        saved = save_electric_heater_spec(
+            conn=conn,
+            link_id=link_id,
+            manual_w=payload.manual_w,
+            level1_w=payload.level1_w,
+            level2_w=payload.level2_w,
+            level3_w=payload.level3_w,
+            level_entity_id=payload.level_entity_id,
+        )
+        return {"status": "ok", "electric_unit_spec": saved}
+    finally:
+        conn.close()
+
+
 @router.get("/heating/manifold-links")
 def get_heating_manifold_links() -> Dict[str, Any]:
     live = process_live_telemetry(persist=False)
@@ -333,6 +427,7 @@ def get_dashboard_heating(hours: int = Query(24, ge=1, le=168)) -> Dict[str, Any
         )
         fancoil_configs = _list_fancoil_configs(conn)
         ac_unit_configs = _list_ac_unit_configs(conn, rooms, estimation_settings)
+        electric_unit_configs = _list_electric_unit_configs(conn, rooms)
         base_load_status = _build_base_load_status(elec, estimation_settings, auto_base, ac_unit_configs)
         emitter_models = [
             dict(r)
@@ -576,6 +671,9 @@ def get_dashboard_heating(hours: int = Query(24, ge=1, le=168)) -> Dict[str, Any
                 "source": gen.get("source") or "idle",
                 "source_label": gen.get("source_label") or ("Aktív" if gen.get("is_heating") else "Áll"),
                 "calc_mode": gen.get("calc_mode") or DEFAULT_AC_CALC_MODE,
+                "active_level": gen.get("active_level"),
+                "detected_level": gen.get("detected_level"),
+                "detected_level_entity_id": gen.get("detected_level_entity_id"),
                 "cop": gen.get("cop"),
                 "state": gen["state"],
                 "target_temp": gen.get("target_temp"),
@@ -617,6 +715,7 @@ def get_dashboard_heating(hours: int = Query(24, ge=1, le=168)) -> Dict[str, Any
         "local_generators": local_generator_items,
         "fancoil_configs": fancoil_configs,
         "ac_unit_configs": ac_unit_configs,
+        "electric_unit_configs": electric_unit_configs,
         "estimation_settings": estimation_settings,
         "base_load_status": base_load_status,
         "calibrated_models": emitter_models,

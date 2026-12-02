@@ -2,7 +2,7 @@ import sqlite3
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel
-from core_engine.param_calibrator import DB_PATH
+from core_engine.param_calibrator import DB_PATH, ensure_opening_schema
 
 router = APIRouter(prefix="/api/entities", tags=["Entity Grouping"])
 
@@ -146,6 +146,7 @@ def get_grouping_metadata():
     conn = _get_db()
     try:
         ensure_entity_grouping_schema(conn)
+        ensure_opening_schema(conn)
 
         rooms = [
             {"id": int(r["id"]), "name": str(r["name"]).strip()}
@@ -236,44 +237,101 @@ def get_grouping_metadata():
         except sqlite3.Error:
             pass
 
-        # Helyiségek nyílászárói (ablakok és ajtók) a nyitásérzékelők párosításához
+        # Helyiségek nyílászárói (ablakok, ajtók, garázsajtók és dupla nyílászárók) a nyitásérzékelők párosításához
         room_openings: List[Dict[str, Any]] = []
-        for tbl_name in ("room_openings", "openings", "windows"):
-            try:
-                t_exists = conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-                    (tbl_name,),
-                ).fetchone()
-                if not t_exists:
-                    continue
-                for r in conn.execute(f"SELECT * FROM {tbl_name} ORDER BY room_id, id").fetchall():
+        try:
+            has_ro = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='room_openings'"
+            ).fetchone()
+            has_wt = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='window_types'"
+            ).fetchone()
+
+            if has_ro and has_wt:
+                rows = conn.execute("""
+                    SELECT ro.id, ro.room_id, ro.window_type_id, ro.quantity, ro.note,
+                           ro.opening_type AS ro_opening_type,
+                           ro.secondary_window_type_id, ro.air_gap_mode,
+                           wt.name AS wt_name,
+                           wt.opening_type AS wt_opening_type,
+                           wt.area_m2 AS wt_area_m2,
+                           wt.width_cm AS wt_width_cm,
+                           wt.height_cm AS wt_height_cm,
+                           wt2.name AS secondary_wt_name
+                    FROM room_openings ro
+                    LEFT JOIN window_types wt ON ro.window_type_id = wt.id
+                    LEFT JOIN window_types wt2 ON ro.secondary_window_type_id = wt2.id
+                    ORDER BY ro.room_id, ro.id
+                """).fetchall()
+
+                for r in rows:
                     rd = dict(r)
                     rid_raw = rd.get("room_id")
                     if rid_raw is None:
                         continue
                     rid = int(rid_raw)
-                    op_name = str(rd.get("name") or rd.get("opening_type") or f"Nyílászáró #{rd['id']}")
-                    op_type_low = str(rd.get("opening_type") or rd.get("type") or op_name).lower()
-                    is_door = any(k in op_type_low for k in ("ajtó", "ajto", "door", "erkély", "terasz"))
-                    icon = "🚪" if is_door else "🪟"
-                    area = rd.get("area_m2") or (
-                        round(float(rd.get("width_m") or 0) * float(rd.get("height_m") or 0), 2)
-                        if (rd.get("width_m") and rd.get("height_m"))
-                        else None
+
+                    op_type = str(
+                        rd.get("wt_opening_type") or rd.get("ro_opening_type") or "window"
+                    ).strip().lower()
+                    if op_type in ("garage", "garazsajto", "garázsajtó"):
+                        op_type = "garage_door"
+
+                    base_name = str(rd.get("wt_name") or f"Nyílászáró #{rd['id']}").strip()
+                    sec_name = str(rd.get("secondary_wt_name") or "").strip()
+                    is_double = bool(sec_name)
+                    if is_double:
+                        display_name = f"{base_name} + {sec_name} (dupla)"
+                    else:
+                        display_name = base_name
+
+                    name_blob = f"{op_type} {display_name}".lower()
+                    is_garage = (op_type == "garage_door") or ("garázs" in name_blob) or ("garazs" in name_blob)
+                    is_door = is_garage or (op_type == "door") or any(
+                        k in name_blob for k in ("ajtó", "ajto", "door", "erkély", "terasz")
                     )
-                    area_txt = f", {area} m²" if area else ""
+
+                    if is_garage:
+                        icon = "🚗"
+                        kind_lbl = "Garázsajtó"
+                    elif is_door:
+                        icon = "🚪"
+                        kind_lbl = "Ajtó"
+                    else:
+                        icon = "🪟"
+                        kind_lbl = "Ablak"
+
+                    area = rd.get("wt_area_m2")
+                    if (not area or float(area) <= 0) and rd.get("wt_width_cm") and rd.get("wt_height_cm"):
+                        area = round((float(rd["wt_width_cm"]) / 100.0) * (float(rd["wt_height_cm"]) / 100.0), 2)
+                    else:
+                        area = round(float(area), 2) if area else None
+
+                    qty = int(float(rd.get("quantity") or 1))
+                    note = str(rd.get("note") or "").strip()
+
+                    details: List[str] = []
+                    if qty > 1:
+                        details.append(f"{qty}×")
+                    if area:
+                        details.append(f"{area} m²")
+                    if note:
+                        details.append(note)
+                    detail_txt = f" ({', '.join(details)})" if details else ""
+
                     room_openings.append({
                         "target_type": "room_opening",
                         "target_id": int(rd["id"]),
                         "room_id": rid,
                         "room_name": rooms_by_id.get(rid, ""),
+                        "opening_type": op_type,
                         "is_door": is_door,
-                        "label": f"{icon} Nyílászáró: {op_name}{area_txt}",
+                        "is_garage_door": is_garage,
+                        "is_double": is_double,
+                        "label": f"{icon} {kind_lbl}: {display_name}{detail_txt}",
                     })
-                if room_openings:
-                    break
-            except sqlite3.Error:
-                continue
+        except sqlite3.Error:
+            pass
 
         # Összes definiált hőleadó és hőtermelő
         central_generators: List[Dict[str, Any]] = []
