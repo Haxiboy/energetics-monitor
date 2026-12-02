@@ -4,8 +4,8 @@ window.HaLayout = (() => {
     let initialized = false;
     let navButtons = [];
     let updateBannerEl = null;
-    let systemUpdateBadgeEl = null;
     let updatePollTimer = null;
+    let latestUpdateData = null;
 
     const ICONS = {
         menu: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
@@ -15,8 +15,214 @@ window.HaLayout = (() => {
         settings: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
         system: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
         update: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>`,
+        tag: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>`,
         collapse: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
     };
+
+    function esc(str) {
+        return String(str ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    function formatReleaseDate(isoStr, includeTime = false) {
+        if (!isoStr) return "";
+        const d = new Date(isoStr);
+        if (Number.isNaN(d.getTime())) {
+            const m = String(isoStr).match(/^(\d{4})-(\d{2})-(\d{2})/);
+            return m ? `${m[1]}. ${m[2]}. ${m[3]}.` : String(isoStr);
+        }
+        const y = d.getFullYear();
+        const mo = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        if (!includeTime) {
+            return `${y}. ${mo}. ${day}.`;
+        }
+        const hh = String(d.getHours()).padStart(2, "0");
+        const mm = String(d.getMinutes()).padStart(2, "0");
+        return `${y}. ${mo}. ${day}. ${hh}:${mm}`;
+    }
+
+    function renderMarkdownSafe(mdText) {
+        const raw = String(mdText || "").trim();
+        if (!raw) {
+            return `<p style="color:var(--muted, var(--ha-text-muted)); margin:0;">Ehhez a kiadáshoz nem tartozik részletes kiadási jegyzet.</p>`;
+        }
+
+        const lines = raw.replace(/\r\n/g, "\n").split("\n");
+        const out = [];
+        let inList = false;
+
+        function inlineFmt(text) {
+            let s = esc(text);
+            s = s.replace(/`([^`]+)`/g, `<code class="ha-rn-code">$1</code>`);
+            s = s.replace(/\*\*([^*]+)\*\*/g, `<strong>$1</strong>`);
+            s = s.replace(/\*([^*]+)\*/g, `<em>$1</em>`);
+            return s;
+        }
+
+        lines.forEach((line) => {
+            const trimmed = line.trim();
+            if (!trimmed) {
+                if (inList) {
+                    out.push("</ul>");
+                    inList = false;
+                }
+                return;
+            }
+            if (trimmed.startsWith("### ")) {
+                if (inList) {
+                    out.push("</ul>");
+                    inList = false;
+                }
+                out.push(`<h4 class="ha-rn-h4">${inlineFmt(trimmed.slice(4))}</h4>`);
+            } else if (trimmed.startsWith("## ")) {
+                if (inList) {
+                    out.push("</ul>");
+                    inList = false;
+                }
+                out.push(`<h3 class="ha-rn-h3">${inlineFmt(trimmed.slice(3))}</h3>`);
+            } else if (trimmed.startsWith("# ")) {
+                if (inList) {
+                    out.push("</ul>");
+                    inList = false;
+                }
+                out.push(`<h3 class="ha-rn-h3">${inlineFmt(trimmed.slice(2))}</h3>`);
+            } else if (/^[-*]\s+/.test(trimmed)) {
+                if (!inList) {
+                    out.push(`<ul class="ha-rn-ul">`);
+                    inList = true;
+                }
+                out.push(`<li>${inlineFmt(trimmed.replace(/^[-*]\s+/, ""))}</li>`);
+            } else {
+                if (inList) {
+                    out.push("</ul>");
+                    inList = false;
+                }
+                out.push(`<p class="ha-rn-p">${inlineFmt(trimmed)}</p>`);
+            }
+        });
+
+        if (inList) {
+            out.push("</ul>");
+        }
+        return out.join("");
+    }
+
+    function ensureUpdateStyles() {
+        if (document.getElementById("ha-update-banner-styles")) return;
+        const style = document.createElement("style");
+        style.id = "ha-update-banner-styles";
+        style.textContent = `
+            #ha-sidebar-update-banner {
+                display: none;
+                width: 100%;
+                align-items: center;
+                gap: 9px;
+                padding: 9px 11px;
+                border-radius: 8px;
+                border: 1px solid transparent;
+                cursor: pointer;
+                font-size: 0.82rem;
+                font-weight: 600;
+                text-align: left;
+                transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+                box-sizing: border-box;
+            }
+            #ha-sidebar-update-banner:hover {
+                filter: brightness(1.06);
+            }
+            #ha-sidebar-update-banner.is-update {
+                border-color: rgba(16, 185, 129, 0.48);
+                background: rgba(16, 185, 129, 0.14);
+                color: #34d399;
+            }
+            #ha-sidebar-update-banner.is-current {
+                border-color: rgba(245, 158, 11, 0.52);
+                background: rgba(245, 158, 11, 0.14);
+                color: #fbbf24;
+            }
+            :root[data-skin="light"] #ha-sidebar-update-banner.is-update {
+                border-color: rgba(5, 150, 105, 0.45);
+                background: rgba(16, 185, 129, 0.13);
+                color: #047857;
+            }
+            :root[data-skin="light"] #ha-sidebar-update-banner.is-current {
+                border-color: rgba(217, 119, 6, 0.52);
+                background: rgba(245, 158, 11, 0.16);
+                color: #92400e;
+            }
+            body.ha-sidebar-collapsed #ha-sidebar-update-banner {
+                justify-content: center;
+                padding: 9px 6px;
+            }
+            body.ha-sidebar-collapsed #ha-sidebar-update-banner .ha-upd-text {
+                display: none !important;
+            }
+            #ha-release-notes-modal {
+                display: none;
+                position: fixed;
+                inset: 0;
+                z-index: 2500;
+                background: rgba(0, 0, 0, 0.62);
+                backdrop-filter: blur(3px);
+                align-items: center;
+                justify-content: center;
+                padding: 18px;
+                box-sizing: border-box;
+            }
+            #ha-release-notes-modal .ha-rn-card {
+                width: 100%;
+                max-width: 680px;
+                max-height: 85vh;
+                display: flex;
+                flex-direction: column;
+                margin: 0;
+                padding: 20px;
+                box-sizing: border-box;
+                overflow: hidden;
+            }
+            #ha-release-notes-modal .ha-rn-body {
+                overflow-y: auto;
+                padding: 4px 2px 10px 2px;
+                font-size: 0.87rem;
+                line-height: 1.55;
+            }
+            #ha-release-notes-modal .ha-rn-h3 {
+                margin: 12px 0 6px 0;
+                font-size: 1rem;
+                color: var(--ha-text-strong, var(--text));
+            }
+            #ha-release-notes-modal .ha-rn-h3:first-child {
+                margin-top: 2px;
+            }
+            #ha-release-notes-modal .ha-rn-h4 {
+                margin: 10px 0 4px 0;
+                font-size: 0.91rem;
+                color: var(--accent, var(--ha-primary, #03a9f4));
+            }
+            #ha-release-notes-modal .ha-rn-ul {
+                margin: 4px 0 8px 0;
+                padding-left: 20px;
+            }
+            #ha-release-notes-modal .ha-rn-ul li {
+                margin-bottom: 4px;
+            }
+            #ha-release-notes-modal .ha-rn-p {
+                margin: 0 0 8px 0;
+            }
+            #ha-release-notes-modal .ha-rn-code {
+                padding: 1px 5px;
+                border-radius: 4px;
+                font-size: 0.82rem;
+                background: rgba(148, 163, 184, 0.18);
+            }
+        `;
+        document.head.appendChild(style);
+    }
 
     function pickIconForLabel(text) {
         const low = String(text || "").toLowerCase();
@@ -181,6 +387,7 @@ window.HaLayout = (() => {
     }
 
     function openUpdateTab() {
+        closeReleaseNotesModal();
         if (typeof window.switchTopNav === "function") {
             window.switchTopNav("system");
         } else {
@@ -195,29 +402,133 @@ window.HaLayout = (() => {
         }, 40);
     }
 
-    function applyUpdateBadge(data) {
-        const available = Boolean(data && data.update_available);
-        const latestVer = (data && data.latest_version) ? String(data.latest_version) : "";
+    function ensureReleaseNotesModal() {
+        let modal = document.getElementById("ha-release-notes-modal");
+        if (modal) return modal;
 
-        if (systemUpdateBadgeEl) {
-            if (available) {
-                systemUpdateBadgeEl.textContent = latestVer ? `⬆ ${latestVer}` : "Új";
-                systemUpdateBadgeEl.style.display = "inline-flex";
-                systemUpdateBadgeEl.title = `Új kiadás érhető el: ${latestVer}`;
+        modal = document.createElement("div");
+        modal.id = "ha-release-notes-modal";
+        modal.addEventListener("click", (e) => {
+            if (e.target === modal) closeReleaseNotesModal();
+        });
+
+        modal.innerHTML = `
+            <div class="card ha-rn-card" role="dialog" aria-modal="true" aria-labelledby="ha-rn-title">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid var(--border, var(--ha-border));">
+                    <div>
+                        <h2 id="ha-rn-title" style="margin:0; border:none; padding:0; font-size:1.1rem;">📋 Kiadási jegyzet</h2>
+                        <div id="ha-rn-subtitle" style="font-size:0.8rem; color:var(--muted, var(--ha-text-muted)); margin-top:4px;"></div>
+                    </div>
+                    <button type="button" class="btn btn-secondary" style="padding:4px 10px;" onclick="HaLayout.closeReleaseNotesModal()" aria-label="Bezárás">✕</button>
+                </div>
+                <div id="ha-rn-body" class="ha-rn-body"></div>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-top:12px; margin-top:8px; border-top:1px solid var(--border, var(--ha-border));">
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-secondary" style="padding:6px 11px; font-size:0.8rem;" onclick="HaLayout.openUpdateTab()">🔄 Frissítés beállítások</button>
+                        <a id="ha-rn-gh-link" href="https://github.com/karolyia79/energetics-monitor/releases" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="padding:6px 11px; font-size:0.8rem; text-decoration:none; display:inline-flex; align-items:center;">🌐 Megnyitás GitHubon</a>
+                    </div>
+                    <button type="button" class="btn" style="padding:6px 14px; font-size:0.82rem;" onclick="HaLayout.closeReleaseNotesModal()">Bezárás</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && modal.style.display === "flex") {
+                closeReleaseNotesModal();
+            }
+        });
+        return modal;
+    }
+
+    function openReleaseNotesModal() {
+        const modal = ensureReleaseNotesModal();
+        const data = latestUpdateData || window.__eaUpdateStatus || {};
+
+        const curVer = String(data.current_version || "v0.0.0");
+        const relName = String(data.current_release_name || curVer);
+        const pubAt = data.current_published_at || "";
+        const pubSource = data.current_published_source || "none";
+        const notes = String(data.current_release_notes || "").trim();
+        const relUrl = String(data.current_release_url || data.release_url || "https://github.com/karolyia79/energetics-monitor/releases");
+
+        const titleEl = document.getElementById("ha-rn-title");
+        const subEl = document.getElementById("ha-rn-subtitle");
+        const bodyEl = document.getElementById("ha-rn-body");
+        const linkEl = document.getElementById("ha-rn-gh-link");
+
+        if (titleEl) {
+            titleEl.textContent = relName && relName !== curVer
+                ? `📋 ${relName}`
+                : `📋 Kiadási jegyzet — ${curVer}`;
+        }
+        if (subEl) {
+            const parts = [`Telepített verzió: ${curVer}`];
+            if (pubAt) {
+                const lbl = pubSource === "local_file" ? "Helyi fájl dátuma" : "Kiadás dátuma";
+                parts.push(`${lbl}: ${formatReleaseDate(pubAt, true)}`);
+            }
+            subEl.textContent = parts.join(" • ");
+        }
+        if (bodyEl) {
+            if (notes) {
+                bodyEl.innerHTML = renderMarkdownSafe(notes);
             } else {
-                systemUpdateBadgeEl.style.display = "none";
+                bodyEl.innerHTML = `<p class="ha-rn-p" style="color:var(--muted, var(--ha-text-muted));">Ehhez a verzióhoz (<strong>${esc(curVer)}</strong>) jelenleg nincs közzétett kiadási jegyzet a GitHubon.</p>`;
             }
         }
+        if (linkEl) {
+            linkEl.href = relUrl;
+        }
 
-        if (updateBannerEl) {
-            if (available) {
-                updateBannerEl.style.display = "flex";
-                const verSpan = updateBannerEl.querySelector("#ha-sidebar-update-ver");
-                if (verSpan) verSpan.textContent = latestVer || "Új kiadás";
-                updateBannerEl.title = `Új GitHub release érhető el (${latestVer}) — kattints a frissítéshez`;
-            } else {
-                updateBannerEl.style.display = "none";
-            }
+        modal.style.display = "flex";
+    }
+
+    function closeReleaseNotesModal() {
+        const modal = document.getElementById("ha-release-notes-modal");
+        if (modal) modal.style.display = "none";
+    }
+
+    function handleBannerClick() {
+        const data = latestUpdateData || window.__eaUpdateStatus || {};
+        if (data && data.update_available) {
+            openUpdateTab();
+        } else {
+            openReleaseNotesModal();
+        }
+    }
+
+    function applyUpdateBadge(data) {
+        if (!data || !updateBannerEl) return;
+        latestUpdateData = data;
+
+        const available = Boolean(data.update_available);
+        const curVer = String(data.current_version || "v0.0.0");
+        const latestVer = String(data.latest_version || "");
+        const pubDateShort = formatReleaseDate(data.current_published_at, false);
+
+        const iconSpan = updateBannerEl.querySelector("#ha-sidebar-update-icon");
+        const line1Span = updateBannerEl.querySelector("#ha-sidebar-update-line1");
+        const line2Span = updateBannerEl.querySelector("#ha-sidebar-update-line2");
+
+        updateBannerEl.style.display = "flex";
+
+        if (available) {
+            updateBannerEl.classList.remove("is-current");
+            updateBannerEl.classList.add("is-update");
+            if (iconSpan) iconSpan.innerHTML = ICONS.update;
+            if (line1Span) line1Span.textContent = "Új frissítés";
+            if (line2Span) line2Span.textContent = latestVer || "Elérhető";
+            updateBannerEl.title = `Új GitHub release érhető el (${latestVer}) — kattints a frissítéshez`;
+        } else {
+            updateBannerEl.classList.remove("is-update");
+            updateBannerEl.classList.add("is-current");
+            if (iconSpan) iconSpan.innerHTML = ICONS.tag;
+            if (line1Span) line1Span.textContent = curVer;
+            if (line2Span) line2Span.textContent = pubDateShort || "Naprakész";
+            updateBannerEl.title = pubDateShort
+                ? `Telepített verzió: ${curVer} (${pubDateShort}) — kattints a kiadási jegyzethez`
+                : `Telepített verzió: ${curVer} — kattints a kiadási jegyzethez`;
         }
     }
 
@@ -238,9 +549,7 @@ window.HaLayout = (() => {
 
     function startUpdateAutoCheck() {
         if (updatePollTimer) clearInterval(updatePollTimer);
-        // Első ellenőrzés kis késleltetéssel, hogy a fő oldal gyorsan betöltsön
-        setTimeout(() => checkForUpdates(false), 1500);
-        // Automatikus 15 perces háttérellenőrzés
+        setTimeout(() => checkForUpdates(false), 300);
         updatePollTimer = setInterval(() => {
             checkForUpdates(false);
         }, UPDATE_POLL_MS);
@@ -250,6 +559,7 @@ window.HaLayout = (() => {
         if (initialized || document.getElementById("ha-app-shell")) return;
         initialized = true;
 
+        ensureUpdateStyles();
         document.title = "Energetics monitor";
 
         const { headerEl, buttons } = findLegacyHeaderAndButtons();
@@ -279,11 +589,11 @@ window.HaLayout = (() => {
         sidebar.innerHTML = `
             <nav id="ha-sidebar-nav" aria-label="Főmenü"></nav>
             <div style="padding: 8px 10px 0 10px;">
-                <button type="button" id="ha-sidebar-update-banner" style="display:none; width:100%; align-items:center; gap:9px; padding:9px 11px; border-radius:8px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#34d399; cursor:pointer; font-size:0.82rem; font-weight:600; text-align:left; transition:background 0.15s ease;">
-                    <span class="ha-nav-icon" style="display:inline-flex; flex-shrink:0; color:#34d399;">${ICONS.update}</span>
-                    <span style="display:flex; flex-direction:column; line-height:1.25; overflow:hidden;">
-                        <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Új frissítés</span>
-                        <span id="ha-sidebar-update-ver" style="font-size:0.74rem; opacity:0.9; font-weight:700;"></span>
+                <button type="button" id="ha-sidebar-update-banner" class="is-current">
+                    <span id="ha-sidebar-update-icon" class="ha-nav-icon" style="display:inline-flex; flex-shrink:0;">${ICONS.tag}</span>
+                    <span class="ha-upd-text" style="display:flex; flex-direction:column; line-height:1.25; overflow:hidden;">
+                        <span id="ha-sidebar-update-line1" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>
+                        <span id="ha-sidebar-update-line2" style="font-size:0.74rem; opacity:0.88; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>
                     </span>
                 </button>
             </div>
@@ -301,24 +611,16 @@ window.HaLayout = (() => {
         const sidebarNav = sidebar.querySelector("#ha-sidebar-nav");
         updateBannerEl = sidebar.querySelector("#ha-sidebar-update-banner");
         if (updateBannerEl) {
-            updateBannerEl.addEventListener("click", openUpdateTab);
+            updateBannerEl.addEventListener("click", handleBannerClick);
         }
 
-        // 3. Eredeti felső menüpontok áthelyezése a bal oldali sávba
+        // 3. Eredeti felső menüpontok áthelyezése a bal oldali sávba (jelvény nélkül a menüpont mellett)
         navButtons = buttons;
         buttons.forEach((btn) => {
             const labelText = (btn.textContent || "").replace(/^[^\p{L}\p{N}]+/u, "").trim() || btn.textContent.trim();
             const iconSvg = pickIconForLabel(labelText);
-            const vKey = detectViewKeyFromButton(btn);
-            btn.dataset.haViewKey = vKey;
-
-            if (vKey === "system") {
-                btn.innerHTML = `<span class="ha-nav-icon">${iconSvg}</span><span style="flex:1; text-align:left;">${labelText}</span><span id="ha-nav-update-badge" style="display:none; align-items:center; padding:1px 6px; border-radius:999px; font-size:0.68rem; font-weight:700; background:#10b981; color:#ffffff; margin-left:4px; white-space:nowrap;"></span>`;
-                systemUpdateBadgeEl = btn.querySelector("#ha-nav-update-badge");
-            } else {
-                btn.innerHTML = `<span class="ha-nav-icon">${iconSvg}</span><span>${labelText}</span>`;
-            }
-
+            btn.dataset.haViewKey = detectViewKeyFromButton(btn);
+            btn.innerHTML = `<span class="ha-nav-icon">${iconSvg}</span><span>${labelText}</span>`;
             btn.addEventListener("click", () => {
                 setTimeout(syncActiveNav, 20);
             });
@@ -388,5 +690,7 @@ window.HaLayout = (() => {
         checkForUpdates,
         applyUpdateBadge,
         openUpdateTab,
+        openReleaseNotesModal,
+        closeReleaseNotesModal,
     };
 })();
