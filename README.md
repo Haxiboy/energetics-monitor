@@ -119,24 +119,3 @@ A felület ezután a `http://<szerver-ip>:8080` címen érhető el.
    * Böngészőben statikus `.js` / `.css` változás után nyomj **`Ctrl + F5`**-öt a gyorsítótár frissítéséhez.
 
 ---
-
-## Fejlesztői munkafolyamat és kiadás (Windows → GitHub)
-
-A fejlesztés és kiadás a Windows munkaállomásról történik a `karolyia79/energetics-monitor` GitHub repóba:
-
-1. Ügyelj arra, hogy a `.gitignore` védje a `data/energy_analytics.db*`, `data/backups/`, `data/system.log`, `venv/`, `.venv/`, `__pycache__/` és `*.pyc` elemeket.
-2. Frissítsd a `VERSION` fájlt (UTF-8 BOM nélkül, pl. `v0.1.2`), kommitold a módosításokat, hozz létre annotált taget, majd töltsd fel a `main` ágat és a taget:
-
-```powershell
-cd C:\UTILS\energy-analyzer
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText("$PWD\VERSION", "v0.1.2`n", $utf8NoBom)
-git status
-git add -A
-git commit -m "v0.1.2: kiadás"
-git tag -a v0.1.2 -m "v0.1.2"
-git push origin main
-git push origin v0.1.2
-```
-
-3. A GitHub **Releases** oldalán publikáld a `v0.1.2` taghez tartozó kiadást a kiadási jegyzettel.
