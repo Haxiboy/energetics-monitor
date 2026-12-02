@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/api/system/update", tags=["SystemUpdate"])
 GITHUB_REPO = "karolyia79/energetics-monitor"
 GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO}"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+GITHUB_TAG_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{{tag}}"
 CHECK_CACHE_TTL_SEC = 15 * 60  # 15 perc
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -121,6 +123,16 @@ def get_current_version() -> Tuple[str, bool]:
     return "v0.0.0", False
 
 
+def _get_local_version_mtime_iso() -> Optional[str]:
+    if not os.path.exists(VERSION_FILE):
+        return None
+    try:
+        ts = os.path.getmtime(VERSION_FILE)
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%dT%H:%M:%S")
+    except OSError:
+        return None
+
+
 def _parse_version_tuple(ver_str: Optional[str]) -> Optional[Tuple[Tuple[int, ...], int, str]]:
     """
     Szemantikus verzió összehasonlító kulcs:
@@ -166,9 +178,9 @@ def is_newer_version(current_ver: str, latest_ver: Optional[str]) -> bool:
     return cur_clean != lat_clean
 
 
-def _fetch_latest_github_release() -> Dict[str, Any]:
+def _github_get_json(url: str) -> Dict[str, Any]:
     req = urllib.request.Request(
-        GITHUB_LATEST_RELEASE_API,
+        url,
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": "energetics-monitor-updater/1.0",
@@ -177,6 +189,78 @@ def _fetch_latest_github_release() -> Dict[str, Any]:
     with urllib.request.urlopen(req, timeout=12) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw)
+
+
+def _fetch_latest_github_release() -> Dict[str, Any]:
+    return _github_get_json(GITHUB_LATEST_RELEASE_API)
+
+
+def _fetch_release_by_tag(tag: str) -> Optional[Dict[str, Any]]:
+    clean = str(tag or "").strip()
+    if not clean or clean == "v0.0.0":
+        return None
+    candidates = [clean]
+    if clean.lower().startswith("v"):
+        candidates.append(clean[1:])
+    else:
+        candidates.append(f"v{clean}")
+
+    for cand in candidates:
+        url = GITHUB_TAG_RELEASE_API.format(tag=urllib.parse.quote(cand, safe=""))
+        try:
+            return _github_get_json(url)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue
+            return None
+        except Exception:
+            return None
+    return None
+
+
+def _resolve_current_release_info(
+    cur_ver: str,
+    latest_tag: Optional[str],
+    latest_name: Optional[str],
+    latest_notes: str,
+    latest_published_at: Optional[str],
+    latest_url: str,
+) -> Dict[str, Any]:
+    """Visszaadja a telepített verzió kiadási dátumát és release notes leírását."""
+    cur_norm = str(cur_ver or "").strip().lstrip("vV")
+    lat_norm = str(latest_tag or "").strip().lstrip("vV")
+
+    if cur_norm and lat_norm and cur_norm == lat_norm:
+        return {
+            "current_release_name": latest_name or cur_ver,
+            "current_release_notes": latest_notes or "",
+            "current_published_at": latest_published_at,
+            "current_published_source": "github" if latest_published_at else "none",
+            "current_release_url": latest_url or f"{GITHUB_REPO_URL}/releases",
+        }
+
+    tag_rel = _fetch_release_by_tag(cur_ver)
+    if tag_rel:
+        t_name = str(tag_rel.get("name") or tag_rel.get("tag_name") or cur_ver).strip()
+        t_body = str(tag_rel.get("body") or "").strip()
+        t_pub = tag_rel.get("published_at")
+        t_url = str(tag_rel.get("html_url") or f"{GITHUB_REPO_URL}/releases").strip()
+        return {
+            "current_release_name": t_name,
+            "current_release_notes": t_body,
+            "current_published_at": t_pub,
+            "current_published_source": "github" if t_pub else "none",
+            "current_release_url": t_url,
+        }
+
+    local_dt = _get_local_version_mtime_iso()
+    return {
+        "current_release_name": cur_ver,
+        "current_release_notes": "",
+        "current_published_at": local_dt,
+        "current_published_source": "local_file" if local_dt else "none",
+        "current_release_url": f"{GITHUB_REPO_URL}/releases",
+    }
 
 
 def _check_release_internal(force: bool = False) -> Dict[str, Any]:
@@ -189,21 +273,27 @@ def _check_release_internal(force: bool = False) -> Dict[str, Any]:
         if (
             not force
             and _cached_check is not None
+            and _cached_check.get("current_version") == cur_ver
             and (now_mono - _cached_check_ts) < CHECK_CACHE_TTL_SEC
         ):
             res = dict(_cached_check)
-            res["current_version"] = cur_ver
             res["has_version_file"] = has_version_file
             res["update_available"] = is_newer_version(cur_ver, res.get("latest_version"))
             res["cached"] = True
             res["update_state"] = _get_update_state_snapshot()
             return res
 
+    local_mtime = _get_local_version_mtime_iso()
     base_res: Dict[str, Any] = {
         "repo": GITHUB_REPO,
         "repo_url": GITHUB_REPO_URL,
         "current_version": cur_ver,
         "has_version_file": has_version_file,
+        "current_release_name": cur_ver,
+        "current_release_notes": "",
+        "current_published_at": local_mtime,
+        "current_published_source": "local_file" if local_mtime else "none",
+        "current_release_url": f"{GITHUB_REPO_URL}/releases",
         "latest_version": None,
         "release_name": None,
         "release_notes": "",
@@ -227,6 +317,16 @@ def _check_release_internal(force: bool = False) -> Dict[str, Any]:
         tarball_url = str(rel.get("tarball_url") or "").strip()
 
         upd_avail = is_newer_version(cur_ver, tag)
+        cur_info = _resolve_current_release_info(
+            cur_ver=cur_ver,
+            latest_tag=tag,
+            latest_name=rel_name,
+            latest_notes=rel_body,
+            latest_published_at=published_at,
+            latest_url=rel_url,
+        )
+
+        base_res.update(cur_info)
         base_res.update({
             "latest_version": tag or None,
             "release_name": rel_name or None,
@@ -335,7 +435,6 @@ def _copy_release_tree(src_root: str, dst_root: str) -> int:
         if rel_dir == ".":
             rel_dir = ""
 
-        # Védett alkönyvtárak kihagyása bejáráskor
         kept_dirs = []
         for d in dirnames:
             rel_sub = os.path.join(rel_dir, d) if rel_dir else d
