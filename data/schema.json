@@ -2,23 +2,74 @@
   "tables": {
     "building_settings": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY CHECK (id = 1)" },
-        { "name": "address", "def": "TEXT DEFAULT ''" },
-        { "name": "total_area_m2", "def": "REAL DEFAULT 0" },
-        { "name": "ceiling_height_m", "def": "REAL DEFAULT 2.7" },
-        { "name": "wall_material", "def": "TEXT DEFAULT 'brick_old'" },
-        { "name": "wall_thickness_cm", "def": "REAL DEFAULT 30" },
-        { "name": "facade_insulation_type", "def": "TEXT DEFAULT 'none'" },
-        { "name": "facade_insulation_cm", "def": "REAL DEFAULT 0" },
-        { "name": "slab_type", "def": "TEXT DEFAULT 'concrete'" },
-        { "name": "slab_insulation_type", "def": "TEXT DEFAULT 'none'" },
-        { "name": "slab_insulation_cm", "def": "REAL DEFAULT 0" },
-        { "name": "plinth_insulation_cm", "def": "REAL DEFAULT 0" },
-        { "name": "floor_insulation_cm", "def": "REAL DEFAULT 0" },
-        { "name": "window_frame_material", "def": "TEXT DEFAULT 'pvc'" },
-        { "name": "window_glazing_layers", "def": "INTEGER DEFAULT 2" },
-        { "name": "window_gas_lowe", "def": "TEXT DEFAULT 'argon_lowe'" },
-        { "name": "window_total_area_m2", "def": "REAL DEFAULT 0" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY CHECK (id = 1)"
+        },
+        {
+          "name": "address",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "total_area_m2",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "ceiling_height_m",
+          "def": "REAL DEFAULT 2.7"
+        },
+        {
+          "name": "wall_material",
+          "def": "TEXT DEFAULT 'brick_old'"
+        },
+        {
+          "name": "wall_thickness_cm",
+          "def": "REAL DEFAULT 30"
+        },
+        {
+          "name": "facade_insulation_type",
+          "def": "TEXT DEFAULT 'none'"
+        },
+        {
+          "name": "facade_insulation_cm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "slab_type",
+          "def": "TEXT DEFAULT 'concrete'"
+        },
+        {
+          "name": "slab_insulation_type",
+          "def": "TEXT DEFAULT 'none'"
+        },
+        {
+          "name": "slab_insulation_cm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "plinth_insulation_cm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "floor_insulation_cm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "window_frame_material",
+          "def": "TEXT DEFAULT 'pvc'"
+        },
+        {
+          "name": "window_glazing_layers",
+          "def": "INTEGER DEFAULT 2"
+        },
+        {
+          "name": "window_gas_lowe",
+          "def": "TEXT DEFAULT 'argon_lowe'"
+        },
+        {
+          "name": "window_total_area_m2",
+          "def": "REAL DEFAULT 0"
+        }
       ],
       "seed_sql": [
         "INSERT OR IGNORE INTO building_settings (id) VALUES (1);"
@@ -26,17 +77,50 @@
     },
     "solar_settings": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY CHECK (id = 1)" },
-        { "name": "pv_kwp", "def": "REAL DEFAULT 0" },
-        { "name": "pv_tilt_deg", "def": "REAL DEFAULT 35" },
-        { "name": "pv_strings", "def": "INTEGER DEFAULT 2" },
-        { "name": "inverter_kw", "def": "REAL DEFAULT 0" },
-        { "name": "inverter_phases", "def": "INTEGER DEFAULT 3" },
-        { "name": "inverter_type", "def": "TEXT DEFAULT 'hybrid'" },
-        { "name": "battery_kwh", "def": "REAL DEFAULT 0" },
-        { "name": "battery_voltage_type", "def": "TEXT DEFAULT '48v'" },
-        { "name": "battery_soc_min", "def": "REAL DEFAULT 15" },
-        { "name": "battery_soh", "def": "REAL DEFAULT 100" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY CHECK (id = 1)"
+        },
+        {
+          "name": "pv_kwp",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "pv_tilt_deg",
+          "def": "REAL DEFAULT 35"
+        },
+        {
+          "name": "pv_strings",
+          "def": "INTEGER DEFAULT 2"
+        },
+        {
+          "name": "inverter_kw",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "inverter_phases",
+          "def": "INTEGER DEFAULT 3"
+        },
+        {
+          "name": "inverter_type",
+          "def": "TEXT DEFAULT 'hybrid'"
+        },
+        {
+          "name": "battery_kwh",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "battery_voltage_type",
+          "def": "TEXT DEFAULT '48v'"
+        },
+        {
+          "name": "battery_soc_min",
+          "def": "REAL DEFAULT 15"
+        },
+        {
+          "name": "battery_soh",
+          "def": "REAL DEFAULT 100"
+        }
       ],
       "seed_sql": [
         "INSERT OR IGNORE INTO solar_settings (id) VALUES (1);"
@@ -44,9 +128,18 @@
     },
     "ha_config": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY CHECK (id = 1)" },
-        { "name": "ha_url", "def": "TEXT DEFAULT 'http://homeassistant.local:8123'" },
-        { "name": "ha_token", "def": "TEXT DEFAULT ''" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY CHECK (id = 1)"
+        },
+        {
+          "name": "ha_url",
+          "def": "TEXT DEFAULT 'http://homeassistant.local:8123'"
+        },
+        {
+          "name": "ha_token",
+          "def": "TEXT DEFAULT ''"
+        }
       ],
       "seed_sql": [
         "INSERT OR IGNORE INTO ha_config (id) VALUES (1);"
@@ -54,94 +147,287 @@
     },
     "monitored_entities": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "entity_id", "def": "TEXT UNIQUE NOT NULL" },
-        { "name": "friendly_name", "def": "TEXT DEFAULT ''" },
-        { "name": "role", "def": "TEXT DEFAULT 'ignore'" },
-        { "name": "group_name", "def": "TEXT DEFAULT ''" },
-        { "name": "unit", "def": "TEXT DEFAULT ''" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "entity_id",
+          "def": "TEXT UNIQUE NOT NULL"
+        },
+        {
+          "name": "friendly_name",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "role",
+          "def": "TEXT DEFAULT 'ignore'"
+        },
+        {
+          "name": "group_name",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "unit",
+          "def": "TEXT DEFAULT ''"
+        }
       ]
     },
     "window_types": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "name", "def": "TEXT NOT NULL" },
-        { "name": "opening_type", "def": "TEXT NOT NULL" },
-        { "name": "frame_material", "def": "TEXT DEFAULT 'pvc'" },
-        { "name": "glazing_layers", "def": "INTEGER DEFAULT 2" },
-        { "name": "gas_lowe", "def": "TEXT DEFAULT 'argon_lowe'" },
-        { "name": "width_cm", "def": "REAL DEFAULT 0" },
-        { "name": "height_cm", "def": "REAL DEFAULT 0" },
-        { "name": "area_m2", "def": "REAL DEFAULT 0" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "name",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "opening_type",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "frame_material",
+          "def": "TEXT DEFAULT 'pvc'"
+        },
+        {
+          "name": "glazing_layers",
+          "def": "INTEGER DEFAULT 2"
+        },
+        {
+          "name": "gas_lowe",
+          "def": "TEXT DEFAULT 'argon_lowe'"
+        },
+        {
+          "name": "width_cm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "height_cm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "area_m2",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "glass_width_cm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "glass_height_cm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "glass_area_m2",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "garage_door_type",
+          "def": "TEXT DEFAULT ''"
+        }
       ]
     },
     "heat_emitters": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "name", "def": "TEXT NOT NULL" },
-        { "name": "category", "def": "TEXT NOT NULL" },
-        { "name": "size_text", "def": "TEXT DEFAULT ''" },
-        { "name": "sub_type", "def": "TEXT DEFAULT ''" },
-        { "name": "material", "def": "TEXT DEFAULT ''" },
-        { "name": "power_kw", "def": "REAL DEFAULT 0" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "name",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "category",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "size_text",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "sub_type",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "material",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "power_kw",
+          "def": "REAL DEFAULT 0"
+        }
       ]
     },
     "heat_generators": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "name", "def": "TEXT NOT NULL" },
-        { "name": "category", "def": "TEXT NOT NULL" },
-        { "name": "scope", "def": "TEXT DEFAULT 'room'" },
-        { "name": "size_text", "def": "TEXT DEFAULT ''" },
-        { "name": "sub_type", "def": "TEXT DEFAULT ''" },
-        { "name": "power_kw", "def": "REAL DEFAULT 0" },
-        { "name": "scop", "def": "REAL DEFAULT 0" },
-        { "name": "efficiency_pct", "def": "REAL DEFAULT 0" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "name",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "category",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "scope",
+          "def": "TEXT DEFAULT 'room'"
+        },
+        {
+          "name": "size_text",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "sub_type",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "power_kw",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "scop",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "efficiency_pct",
+          "def": "REAL DEFAULT 0"
+        }
       ]
     },
     "hvac_components": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "name", "def": "TEXT NOT NULL" },
-        { "name": "category", "def": "TEXT NOT NULL" },
-        { "name": "volume_l", "def": "REAL DEFAULT 0" },
-        { "name": "power_kw", "def": "REAL DEFAULT 0" },
-        { "name": "power_w", "def": "REAL DEFAULT 0" },
-        { "name": "circuits_count", "def": "INTEGER DEFAULT 0" },
-        { "name": "flow_rate_lpm", "def": "REAL DEFAULT 0" },
-        { "name": "circuits_json", "def": "TEXT DEFAULT '[]'" },
-        { "name": "attached_to", "def": "TEXT DEFAULT ''" },
-        { "name": "specs_text", "def": "TEXT DEFAULT ''" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "name",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "category",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "volume_l",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "power_kw",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "power_w",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "circuits_count",
+          "def": "INTEGER DEFAULT 0"
+        },
+        {
+          "name": "flow_rate_lpm",
+          "def": "REAL DEFAULT 0"
+        },
+        {
+          "name": "circuits_json",
+          "def": "TEXT DEFAULT '[]'"
+        },
+        {
+          "name": "attached_to",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "specs_text",
+          "def": "TEXT DEFAULT ''"
+        }
       ]
     },
     "rooms": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "name", "def": "TEXT NOT NULL" },
-        { "name": "area_m2", "def": "REAL DEFAULT 0" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "name",
+          "def": "TEXT NOT NULL"
+        },
+        {
+          "name": "area_m2",
+          "def": "REAL DEFAULT 0"
+        }
       ]
     },
     "room_openings": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "room_id", "def": "INTEGER NOT NULL" },
-        { "name": "window_type_id", "def": "INTEGER" },
-        { "name": "quantity", "def": "INTEGER DEFAULT 1" },
-        { "name": "note", "def": "TEXT DEFAULT ''" },
-        { "name": "opening_type", "def": "TEXT DEFAULT 'window'" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "room_id",
+          "def": "INTEGER NOT NULL"
+        },
+        {
+          "name": "window_type_id",
+          "def": "INTEGER"
+        },
+        {
+          "name": "quantity",
+          "def": "INTEGER DEFAULT 1"
+        },
+        {
+          "name": "note",
+          "def": "TEXT DEFAULT ''"
+        },
+        {
+          "name": "opening_type",
+          "def": "TEXT DEFAULT 'window'"
+        },
+        {
+          "name": "secondary_window_type_id",
+          "def": "INTEGER DEFAULT NULL"
+        },
+        {
+          "name": "air_gap_mode",
+          "def": "TEXT DEFAULT 'closed'"
+        }
       ],
       "constraints": [
         "FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE",
-        "FOREIGN KEY (window_type_id) REFERENCES window_types(id) ON DELETE CASCADE"
+        "FOREIGN KEY (window_type_id) REFERENCES window_types(id) ON DELETE CASCADE",
+        "FOREIGN KEY (secondary_window_type_id) REFERENCES window_types(id) ON DELETE SET NULL"
       ]
     },
     "room_emitters": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "room_id", "def": "INTEGER NOT NULL" },
-        { "name": "emitter_id", "def": "INTEGER NOT NULL" },
-        { "name": "quantity", "def": "INTEGER DEFAULT 1" },
-        { "name": "note", "def": "TEXT DEFAULT ''" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "room_id",
+          "def": "INTEGER NOT NULL"
+        },
+        {
+          "name": "emitter_id",
+          "def": "INTEGER NOT NULL"
+        },
+        {
+          "name": "quantity",
+          "def": "INTEGER DEFAULT 1"
+        },
+        {
+          "name": "note",
+          "def": "TEXT DEFAULT ''"
+        }
       ],
       "constraints": [
         "FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE",
@@ -150,11 +436,26 @@
     },
     "room_generators": {
       "columns": [
-        { "name": "id", "def": "INTEGER PRIMARY KEY AUTOINCREMENT" },
-        { "name": "room_id", "def": "INTEGER NOT NULL" },
-        { "name": "generator_id", "def": "INTEGER NOT NULL" },
-        { "name": "quantity", "def": "INTEGER DEFAULT 1" },
-        { "name": "note", "def": "TEXT DEFAULT ''" }
+        {
+          "name": "id",
+          "def": "INTEGER PRIMARY KEY AUTOINCREMENT"
+        },
+        {
+          "name": "room_id",
+          "def": "INTEGER NOT NULL"
+        },
+        {
+          "name": "generator_id",
+          "def": "INTEGER NOT NULL"
+        },
+        {
+          "name": "quantity",
+          "def": "INTEGER DEFAULT 1"
+        },
+        {
+          "name": "note",
+          "def": "TEXT DEFAULT ''"
+        }
       ],
       "constraints": [
         "FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE",

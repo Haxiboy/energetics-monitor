@@ -1,7 +1,11 @@
 window.HaLayout = (() => {
     const STORAGE_KEY = "ea_ha_sidebar_collapsed";
+    const UPDATE_POLL_MS = 15 * 60 * 1000; // 15 perc
     let initialized = false;
     let navButtons = [];
+    let updateBannerEl = null;
+    let systemUpdateBadgeEl = null;
+    let updatePollTimer = null;
 
     const ICONS = {
         menu: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
@@ -10,6 +14,7 @@ window.HaLayout = (() => {
         entities: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1.5"/><circle cx="4" cy="12" r="1.5"/><circle cx="4" cy="18" r="1.5"/></svg>`,
         settings: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
         system: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+        update: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>`,
         collapse: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
     };
 
@@ -162,7 +167,6 @@ window.HaLayout = (() => {
             headerRightEl.appendChild(refreshBtn);
         }
 
-        // Ha a korábbi jobb oldali konténer kiürült a Dashboard almenü sorában, elrejtjük
         [oldStatusParent, oldBtnParent].forEach((parentEl) => {
             if (
                 parentEl &&
@@ -174,6 +178,72 @@ window.HaLayout = (() => {
                 parentEl.style.display = "none";
             }
         });
+    }
+
+    function openUpdateTab() {
+        if (typeof window.switchTopNav === "function") {
+            window.switchTopNav("system");
+        } else {
+            const sysBtn = document.getElementById("top-btn-system");
+            if (sysBtn) sysBtn.click();
+        }
+        setTimeout(() => {
+            if (window.SystemGeneralModule && typeof window.SystemGeneralModule.showUpdateTab === "function") {
+                window.SystemGeneralModule.showUpdateTab();
+            }
+            syncActiveNav();
+        }, 40);
+    }
+
+    function applyUpdateBadge(data) {
+        const available = Boolean(data && data.update_available);
+        const latestVer = (data && data.latest_version) ? String(data.latest_version) : "";
+
+        if (systemUpdateBadgeEl) {
+            if (available) {
+                systemUpdateBadgeEl.textContent = latestVer ? `⬆ ${latestVer}` : "Új";
+                systemUpdateBadgeEl.style.display = "inline-flex";
+                systemUpdateBadgeEl.title = `Új kiadás érhető el: ${latestVer}`;
+            } else {
+                systemUpdateBadgeEl.style.display = "none";
+            }
+        }
+
+        if (updateBannerEl) {
+            if (available) {
+                updateBannerEl.style.display = "flex";
+                const verSpan = updateBannerEl.querySelector("#ha-sidebar-update-ver");
+                if (verSpan) verSpan.textContent = latestVer || "Új kiadás";
+                updateBannerEl.title = `Új GitHub release érhető el (${latestVer}) — kattints a frissítéshez`;
+            } else {
+                updateBannerEl.style.display = "none";
+            }
+        }
+    }
+
+    async function checkForUpdates(force = false) {
+        try {
+            const url = `/api/system/update/check?force=${force ? "1" : "0"}&_t=${Date.now()}`;
+            const res = await fetch(url, { cache: "no-store" });
+            if (!res.ok) return null;
+            const data = await res.json();
+            window.__eaUpdateStatus = data;
+            applyUpdateBadge(data);
+            window.dispatchEvent(new CustomEvent("ea-update-status", { detail: data }));
+            return data;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function startUpdateAutoCheck() {
+        if (updatePollTimer) clearInterval(updatePollTimer);
+        // Első ellenőrzés kis késleltetéssel, hogy a fő oldal gyorsan betöltsön
+        setTimeout(() => checkForUpdates(false), 1500);
+        // Automatikus 15 perces háttérellenőrzés
+        updatePollTimer = setInterval(() => {
+            checkForUpdates(false);
+        }, UPDATE_POLL_MS);
     }
 
     function buildLayout() {
@@ -208,6 +278,15 @@ window.HaLayout = (() => {
         sidebar.id = "ha-sidebar";
         sidebar.innerHTML = `
             <nav id="ha-sidebar-nav" aria-label="Főmenü"></nav>
+            <div style="padding: 8px 10px 0 10px;">
+                <button type="button" id="ha-sidebar-update-banner" style="display:none; width:100%; align-items:center; gap:9px; padding:9px 11px; border-radius:8px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#34d399; cursor:pointer; font-size:0.82rem; font-weight:600; text-align:left; transition:background 0.15s ease;">
+                    <span class="ha-nav-icon" style="display:inline-flex; flex-shrink:0; color:#34d399;">${ICONS.update}</span>
+                    <span style="display:flex; flex-direction:column; line-height:1.25; overflow:hidden;">
+                        <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Új frissítés</span>
+                        <span id="ha-sidebar-update-ver" style="font-size:0.74rem; opacity:0.9; font-weight:700;"></span>
+                    </span>
+                </button>
+            </div>
             <div class="ha-sidebar-footer">
                 <button type="button" class="ha-collapse-hint-btn" id="ha-sidebar-collapse-footer">
                     ${ICONS.collapse}
@@ -220,21 +299,32 @@ window.HaLayout = (() => {
         workspace.id = "ha-main-workspace";
 
         const sidebarNav = sidebar.querySelector("#ha-sidebar-nav");
+        updateBannerEl = sidebar.querySelector("#ha-sidebar-update-banner");
+        if (updateBannerEl) {
+            updateBannerEl.addEventListener("click", openUpdateTab);
+        }
 
         // 3. Eredeti felső menüpontok áthelyezése a bal oldali sávba
         navButtons = buttons;
         buttons.forEach((btn) => {
             const labelText = (btn.textContent || "").replace(/^[^\p{L}\p{N}]+/u, "").trim() || btn.textContent.trim();
             const iconSvg = pickIconForLabel(labelText);
-            btn.dataset.haViewKey = detectViewKeyFromButton(btn);
-            btn.innerHTML = `<span class="ha-nav-icon">${iconSvg}</span><span>${labelText}</span>`;
+            const vKey = detectViewKeyFromButton(btn);
+            btn.dataset.haViewKey = vKey;
+
+            if (vKey === "system") {
+                btn.innerHTML = `<span class="ha-nav-icon">${iconSvg}</span><span style="flex:1; text-align:left;">${labelText}</span><span id="ha-nav-update-badge" style="display:none; align-items:center; padding:1px 6px; border-radius:999px; font-size:0.68rem; font-weight:700; background:#10b981; color:#ffffff; margin-left:4px; white-space:nowrap;"></span>`;
+                systemUpdateBadgeEl = btn.querySelector("#ha-nav-update-badge");
+            } else {
+                btn.innerHTML = `<span class="ha-nav-icon">${iconSvg}</span><span>${labelText}</span>`;
+            }
+
             btn.addEventListener("click", () => {
                 setTimeout(syncActiveNav, 20);
             });
             sidebarNav.appendChild(btn);
         });
 
-        // Régi fejléc elrejtése
         if (headerEl && headerEl !== document.body) {
             headerEl.style.display = "none";
         }
@@ -280,6 +370,9 @@ window.HaLayout = (() => {
             attributeFilter: ["style", "class"],
             subtree: true,
         });
+
+        // 15 perces automatikus GitHub release figyelő indítása
+        startUpdateAutoCheck();
     }
 
     if (document.readyState === "loading") {
@@ -288,5 +381,12 @@ window.HaLayout = (() => {
         buildLayout();
     }
 
-    return { toggleSidebar, setCollapsed, syncActiveNav };
+    return {
+        toggleSidebar,
+        setCollapsed,
+        syncActiveNav,
+        checkForUpdates,
+        applyUpdateBadge,
+        openUpdateTab,
+    };
 })();

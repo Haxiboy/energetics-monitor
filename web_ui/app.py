@@ -10,6 +10,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from web_ui.db_migrator import sync_database
 from web_ui.logger import sys_logger, LOG_PATH
+from core_engine.param_calibrator import (
+    compute_effective_opening_specs,
+    compute_opening_thermal_specs,
+    ensure_opening_schema,
+)
 
 app = FastAPI(title="Energy Analyzer API")
 
@@ -25,10 +30,11 @@ app.include_router(dashboard_router)
 from web_ui.hvac_params_routes import router as hvac_params_router
 app.include_router(hvac_params_router)
 
-from web_ui import entity_grouping_routes, telemetry_routes
+from web_ui import entity_grouping_routes, telemetry_routes, system_update_routes
 
 app.include_router(entity_grouping_routes.router)
 app.include_router(telemetry_routes.router)
+app.include_router(system_update_routes.router)
 
 from web_ui.dashboard import analysis_routes, roi_routes, charts_routes, pdf_report_routes
 app.include_router(analysis_routes.router, prefix="/api", tags=["Analysis"])
@@ -100,12 +106,16 @@ class BuildingEnvelopeModel(BaseModel):
 class WindowTypeCreateModel(BaseModel):
     name: str
     opening_type: str
-    frame_material: str
-    glazing_layers: int
-    gas_lowe: str
+    frame_material: Optional[str] = "pvc"
+    glazing_layers: Optional[int] = 2
+    gas_lowe: Optional[str] = "argon_lowe"
     width_cm: Optional[float] = 0
     height_cm: Optional[float] = 0
-    area_m2: float
+    area_m2: Optional[float] = 0
+    glass_width_cm: Optional[float] = 0
+    glass_height_cm: Optional[float] = 0
+    glass_area_m2: Optional[float] = 0
+    garage_door_type: Optional[str] = ""
 
 class HeatEmitterCreateModel(BaseModel):
     name: str
@@ -158,6 +168,8 @@ class RoomOpeningAssignModel(BaseModel):
     window_type_id: int
     quantity: int = 1
     note: Optional[str] = ""
+    secondary_window_type_id: Optional[int] = None
+    air_gap_mode: Optional[str] = "closed"
 
 class RoomEmitterAssignModel(BaseModel):
     room_id: int
@@ -228,7 +240,15 @@ def save_building_envelope(data: BuildingEnvelopeModel):
 @app.get("/api/settings/window-types")
 def get_window_types():
     conn = get_db()
-    rows = [dict(r) for r in conn.execute("SELECT * FROM window_types ORDER BY id").fetchall()]
+    ensure_opening_schema(conn)
+    rows = []
+    for r in conn.execute("SELECT * FROM window_types ORDER BY id").fetchall():
+        d = dict(r)
+        specs = compute_opening_thermal_specs(d)
+        d["estimated_u"] = specs["u_w"]
+        d["calc_glass_area_m2"] = specs["glass_area_m2"]
+        d["has_glass"] = specs["has_glass"]
+        rows.append(d)
     conn.close()
     return rows
 
@@ -236,13 +256,55 @@ def get_window_types():
 def add_window_type(wt: WindowTypeCreateModel):
     if not wt.name.strip():
         raise HTTPException(status_code=400, detail="A nyílászáró neve kötelező")
+
+    op_type = (wt.opening_type or "window").strip().lower()
+    if op_type in ("garage", "garazsajto", "garázsajtó"):
+        op_type = "garage_door"
+
+    w_cm = float(wt.width_cm or 0)
+    h_cm = float(wt.height_cm or 0)
+    area_m2 = float(wt.area_m2 or 0)
+    if area_m2 <= 0 and w_cm > 0 and h_cm > 0:
+        area_m2 = round((w_cm / 100.0) * (h_cm / 100.0), 3)
+
+    frame_mat = (wt.frame_material or ("wood" if op_type == "garage_door" else "pvc")).strip()
+    garage_door_type = (wt.garage_door_type or "").strip() if op_type == "garage_door" else ""
+
+    raw_layers = wt.glazing_layers
+    gas_lowe = (wt.gas_lowe or "").strip()
+    if raw_layers is None:
+        glazing_layers = 0 if op_type == "garage_door" else 2
+    else:
+        glazing_layers = max(0, int(raw_layers))
+
+    if glazing_layers == 0 or gas_lowe.lower() in ("none", "nincs", "no_glass", "solid"):
+        glazing_layers = 0
+        gas_lowe = "none"
+        gw_cm = 0.0
+        gh_cm = 0.0
+        g_area_m2 = 0.0
+    else:
+        if not gas_lowe:
+            gas_lowe = "argon_lowe"
+        gw_cm = max(0.0, float(wt.glass_width_cm or 0))
+        gh_cm = max(0.0, float(wt.glass_height_cm or 0))
+        g_area_m2 = max(0.0, float(wt.glass_area_m2 or 0))
+        if g_area_m2 <= 0 and gw_cm > 0 and gh_cm > 0:
+            g_area_m2 = round((gw_cm / 100.0) * (gh_cm / 100.0), 3)
+
     conn = get_db()
+    ensure_opening_schema(conn)
     cur = conn.execute(
-        """INSERT INTO window_types 
-           (name, opening_type, frame_material, glazing_layers, gas_lowe, width_cm, height_cm, area_m2)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (wt.name.strip(), wt.opening_type, wt.frame_material, wt.glazing_layers,
-         wt.gas_lowe, wt.width_cm, wt.height_cm, wt.area_m2),
+        """INSERT INTO window_types
+           (name, opening_type, frame_material, glazing_layers, gas_lowe,
+            width_cm, height_cm, area_m2,
+            glass_width_cm, glass_height_cm, glass_area_m2, garage_door_type)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            wt.name.strip(), op_type, frame_mat, glazing_layers, gas_lowe,
+            w_cm, h_cm, area_m2,
+            gw_cm, gh_cm, g_area_m2, garage_door_type,
+        ),
     )
     conn.commit()
     new_id = cur.lastrowid
@@ -399,15 +461,39 @@ def save_solar_settings(data: SolarSettingsModel):
 @app.get("/api/settings/rooms")
 def get_rooms_full():
     conn = get_db()
+    ensure_opening_schema(conn)
     rooms = [dict(r) for r in conn.execute("SELECT * FROM rooms ORDER BY id").fetchall()]
-    openings = [dict(o) for o in conn.execute("""
+    wt_by_id = {
+        int(w["id"]): dict(w)
+        for w in conn.execute("SELECT * FROM window_types").fetchall()
+    }
+    raw_openings = [dict(o) for o in conn.execute("""
         SELECT ro.id, ro.room_id, ro.window_type_id, ro.quantity, ro.note,
+               ro.secondary_window_type_id, ro.air_gap_mode,
                wt.name AS wt_name, wt.opening_type, wt.frame_material,
-               wt.glazing_layers, wt.width_cm, wt.height_cm, wt.area_m2
+               wt.glazing_layers, wt.gas_lowe, wt.width_cm, wt.height_cm, wt.area_m2,
+               wt.glass_width_cm, wt.glass_height_cm, wt.glass_area_m2, wt.garage_door_type,
+               wt2.name AS secondary_wt_name, wt2.opening_type AS secondary_opening_type
         FROM room_openings ro
         JOIN window_types wt ON ro.window_type_id = wt.id
+        LEFT JOIN window_types wt2 ON ro.secondary_window_type_id = wt2.id
         ORDER BY ro.id
     """).fetchall()]
+
+    openings = []
+    for o in raw_openings:
+        p_wt = wt_by_id.get(int(o["window_type_id"]), o)
+        sec_id = o.get("secondary_window_type_id")
+        s_wt = wt_by_id.get(int(sec_id)) if sec_id is not None else None
+        specs = compute_effective_opening_specs(
+            p_wt,
+            secondary_wt=s_wt,
+            air_gap_mode=o.get("air_gap_mode") or "closed",
+        )
+        o["effective_u"] = specs["u_w"]
+        o["is_double"] = bool(s_wt)
+        openings.append(o)
+
     emitters = [dict(e) for e in conn.execute("""
         SELECT re.id, re.room_id, re.emitter_id, re.quantity, re.note,
                he.name AS em_name, he.category, he.size_text, he.sub_type,
@@ -455,14 +541,31 @@ def delete_room(room_id: int):
 @app.post("/api/settings/openings")
 def assign_room_opening(op: RoomOpeningAssignModel):
     conn = get_db()
+    ensure_opening_schema(conn)
     wt = conn.execute("SELECT opening_type FROM window_types WHERE id = ?", (op.window_type_id,)).fetchone()
     if not wt:
         conn.close()
         raise HTTPException(status_code=404, detail="A kiválasztott nyílászáró típus nem található")
 
+    sec_id = op.secondary_window_type_id
+    if sec_id is not None and int(sec_id) > 0:
+        sec_wt = conn.execute("SELECT id FROM window_types WHERE id = ?", (int(sec_id),)).fetchone()
+        if not sec_wt:
+            conn.close()
+            raise HTTPException(status_code=404, detail="A kiválasztott belső (dupla) nyílászáró típus nem található")
+        sec_id = int(sec_id)
+    else:
+        sec_id = None
+
+    air_gap_mode = (op.air_gap_mode or "closed").strip().lower()
+    if air_gap_mode not in ("closed", "slightly_ventilated"):
+        air_gap_mode = "closed"
+
     cur = conn.execute(
-        "INSERT INTO room_openings (room_id, window_type_id, quantity, note, opening_type) VALUES (?, ?, ?, ?, ?)",
-        (op.room_id, op.window_type_id, max(1, op.quantity), op.note, wt["opening_type"]),
+        """INSERT INTO room_openings
+           (room_id, window_type_id, quantity, note, opening_type, secondary_window_type_id, air_gap_mode)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (op.room_id, op.window_type_id, max(1, op.quantity), op.note or "", wt["opening_type"], sec_id, air_gap_mode),
     )
     recalc_total_window_area(conn)
     conn.commit()
@@ -539,6 +642,11 @@ def get_db_info():
 def force_db_sync():
     try:
         sync_database(DB_PATH, SCHEMA_PATH)
+        conn = get_db()
+        try:
+            ensure_opening_schema(conn)
+        finally:
+            conn.close()
         return {"status": "ok", "message": "Séma sikeresen szinkronizálva."}
     except Exception as e:
         sys_logger.error(f"Kézi DB szinkronizációs hiba: {e}", exc_info=True)

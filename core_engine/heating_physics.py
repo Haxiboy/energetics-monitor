@@ -20,7 +20,7 @@ VALID_BASE_LOAD_MODES = ("auto", "manual")
 
 
 def ensure_hvac_power_tables(conn: sqlite3.Connection) -> None:
-    """Létrehozza/frissíti a ház-korlát, fancoil fokozat, klíma-becslés és osztó-gyűjtő kör táblákat."""
+    """Létrehozza/frissíti a ház-korlát, fancoil fokozat, klíma, elektromos fűtés és osztó-gyűjtő táblákat."""
     conn.execute("""
         CREATE TABLE IF NOT EXISTS hvac_estimation_settings (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -33,7 +33,6 @@ def ensure_hvac_power_tables(conn: sqlite3.Connection) -> None:
         )
     """)
 
-    # Migráció meglévő adatbázishoz, ha a base_load_mode oszlop még hiányzik
     existing_cols = {
         r["name"]
         for r in conn.execute("PRAGMA table_info(hvac_estimation_settings)").fetchall()
@@ -64,6 +63,17 @@ def ensure_hvac_power_tables(conn: sqlite3.Connection) -> None:
             calc_mode TEXT DEFAULT 'scop_house_cap',
             scop REAL DEFAULT 3.6,
             load_ratio REAL DEFAULT 0.60
+        )
+    """)
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS electric_heater_power_specs (
+            link_id INTEGER PRIMARY KEY,
+            manual_w REAL DEFAULT 0.0,
+            level1_w REAL DEFAULT 0.0,
+            level2_w REAL DEFAULT 0.0,
+            level3_w REAL DEFAULT 0.0,
+            level_entity_id TEXT DEFAULT ''
         )
     """)
 
@@ -331,6 +341,64 @@ def save_ac_unit_spec(
     }
 
 
+def get_electric_heater_specs_map(conn: sqlite3.Connection) -> Dict[int, Dict[str, Any]]:
+    """Visszaadja az elektromos hőtermelők fokozat- és kézi W beállításait (link_id -> spec)."""
+    ensure_hvac_power_tables(conn)
+    rows = conn.execute("SELECT * FROM electric_heater_power_specs").fetchall()
+    out: Dict[int, Dict[str, Any]] = {}
+    for r in rows:
+        lid = int(r["link_id"])
+        out[lid] = {
+            "link_id": lid,
+            "manual_w": round(max(0.0, float(r["manual_w"] or 0.0)), 1),
+            "level1_w": round(max(0.0, float(r["level1_w"] or 0.0)), 1),
+            "level2_w": round(max(0.0, float(r["level2_w"] or 0.0)), 1),
+            "level3_w": round(max(0.0, float(r["level3_w"] or 0.0)), 1),
+            "level_entity_id": str(r["level_entity_id"] or "").strip(),
+        }
+    return out
+
+
+def save_electric_heater_spec(
+    conn: sqlite3.Connection,
+    link_id: int,
+    manual_w: float = 0.0,
+    level1_w: float = 0.0,
+    level2_w: float = 0.0,
+    level3_w: float = 0.0,
+    level_entity_id: str = "",
+) -> Dict[str, Any]:
+    ensure_hvac_power_tables(conn)
+    mw = round(max(0.0, min(20000.0, float(manual_w or 0.0))), 1)
+    l1 = round(max(0.0, min(20000.0, float(level1_w or 0.0))), 1)
+    l2 = round(max(0.0, min(20000.0, float(level2_w or 0.0))), 1)
+    l3 = round(max(0.0, min(20000.0, float(level3_w or 0.0))), 1)
+    eid = str(level_entity_id or "").strip()
+
+    conn.execute(
+        """
+        INSERT INTO electric_heater_power_specs (link_id, manual_w, level1_w, level2_w, level3_w, level_entity_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(link_id) DO UPDATE SET
+            manual_w = excluded.manual_w,
+            level1_w = excluded.level1_w,
+            level2_w = excluded.level2_w,
+            level3_w = excluded.level3_w,
+            level_entity_id = excluded.level_entity_id
+        """,
+        (int(link_id), mw, l1, l2, l3, eid),
+    )
+    conn.commit()
+    return {
+        "link_id": int(link_id),
+        "manual_w": mw,
+        "level1_w": l1,
+        "level2_w": l2,
+        "level3_w": l3,
+        "level_entity_id": eid,
+    }
+
+
 def get_emitter_manifold_map(conn: sqlite3.Connection) -> Dict[int, int]:
     """Visszaadja a vízoldali hőleadók osztó-gyűjtő kör-hozzárendelését (room_emitter_id -> 1-alapú körszám)."""
     ensure_hvac_power_tables(conn)
@@ -378,16 +446,25 @@ def _parse_speed_token(val: Any) -> Optional[int]:
         return None
     if txt in ("off", "0", "stop", "stopped", "ki", "idle"):
         return 0
-    if txt in ("1", "low", "min", "quiet", "silent", "alacsony", "kis", "lassú", "lassu", "speed_1", "fokozat_1", "fokozat 1"):
+    if txt in (
+        "1", "low", "min", "quiet", "silent", "eco", "alacsony", "kis", "lassú", "lassu",
+        "speed_1", "level_1", "fokozat_1", "fokozat 1", "szint_1", "szint 1", "1.",
+    ):
         return 1
-    if txt in ("2", "med", "medium", "mid", "normal", "közepes", "kozepes", "speed_2", "fokozat_2", "fokozat 2"):
+    if txt in (
+        "2", "med", "medium", "mid", "normal", "comfort", "közepes", "kozepes",
+        "speed_2", "level_2", "fokozat_2", "fokozat 2", "szint_2", "szint 2", "2.",
+    ):
         return 2
-    if txt in ("3", "high", "max", "magas", "nagy", "gyors", "turbo", "boost", "speed_3", "fokozat_3", "fokozat 3"):
+    if txt in (
+        "3", "high", "max", "magas", "nagy", "gyors", "turbo", "boost",
+        "speed_3", "level_3", "fokozat_3", "fokozat 3", "szint_3", "szint 3", "3.",
+    ):
         return 3
 
-    m = re.match(r"^(\d+(?:\.\d+)?)\s*%?$", txt)
+    m = re.match(r"^(\d+(?:[.,]\d+)?)\s*%?$", txt)
     if m:
-        num = float(m.group(1))
+        num = float(m.group(1).replace(",", "."))
         if num <= 0:
             return 0
         if num <= 3:
@@ -398,6 +475,11 @@ def _parse_speed_token(val: Any) -> Optional[int]:
             return 2
         return 3
     return None
+
+
+def parse_heater_level_token(val: Any) -> Optional[int]:
+    """Kinyeri egy elektromos fűtés fokozat-entitásából az 1/2/3 fokozatot (vagy 0 ha ki)."""
+    return _parse_speed_token(val)
 
 
 def _is_active_entity_state(ent: Dict[str, Any]) -> bool:
@@ -760,14 +842,20 @@ def compute_local_generators_power(
     fancoil_fan_power_w: float = 0.0,
     ac_specs_map: Optional[Dict[int, Dict[str, Any]]] = None,
     default_settings: Optional[Dict[str, Any]] = None,
+    electric_specs_map: Optional[Dict[int, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Egységenkénti villamos- és hőteljesítmény számítás helyi hőtermelőkhöz:
     - Valódi HA mérő mindig elsődleges.
-    - Direkt elektromos fűtések (infrapanel, konvektor): bekapcsolva fix 100% névleges teljesítmény.
-    - Klímák: egységenként 'scop_house_cap' (SCOP + házfogyasztás korlát) vagy 'fixed_ratio' (fix SCOP + arány).
+    - Direkt elektromos fűtések (befújó, infrapanel, konvektor):
+        1. Valós HA wattmérő (ha van)
+        2. Élő fokozat-segédentitás (vagy termosztát fan_mode) + beállított fokozat W -> automatikusan felülírja a manuális/névleges értéket
+        3. Manuális W (ha be van állítva)
+        4. Fix 100% névleges teljesítmény
+    - Klímák: egységenként 'scop_house_cap' vagy 'fixed_ratio'.
     """
     specs_map = ac_specs_map or {}
+    elec_specs_map = electric_specs_map or {}
     cfg = default_settings or {}
     fallback_scop = float(cfg.get("default_ac_scop") or DEFAULT_AC_SCOP)
     fallback_ratio = float(cfg.get("modulation_ratio") or DEFAULT_MODULATION_RATIO)
@@ -781,9 +869,12 @@ def compute_local_generators_power(
         link_id = int(u.get("link_id") or -1)
         kind = str(u.get("kind") or "ac").lower()
         nom_kw = max(0.0, float(u.get("nominal_kw") or 0.0))
+        qty = max(1.0, float(u.get("quantity") or 1.0))
         is_heating = bool(u.get("is_heating"))
         has_meter = bool(u.get("has_power_meter"))
         measured_w = max(0.0, float(u.get("measured_w") or 0.0)) if has_meter else None
+        detected_level = u.get("detected_level")
+        detected_level_source = str(u.get("detected_level_source") or "").strip()
 
         if kind == "boiler":
             results_by_link[link_id] = {
@@ -794,6 +885,7 @@ def compute_local_generators_power(
                 "source_label": "Kazán",
                 "is_estimated": False,
                 "calc_mode": "boiler",
+                "active_level": None,
             }
             continue
 
@@ -823,23 +915,105 @@ def compute_local_generators_power(
                 "is_estimated": False,
                 "calc_mode": unit_mode,
                 "cop": unit_cop if kind == "ac" else 1.0,
-            }
-            continue
-
-        if not is_heating or nom_kw <= 0.0:
-            results_by_link[link_id] = {
-                "elec_w": 0.0,
-                "elec_kw": 0.0,
-                "thermal_kw": 0.0,
-                "source": "idle",
-                "source_label": "Áll",
-                "is_estimated": False,
-                "calc_mode": unit_mode if kind == "ac" else "fixed_nominal",
-                "cop": unit_cop if kind == "ac" else 1.0,
+                "active_level": detected_level if (is_heating or elec_w > 15.0) else None,
             }
             continue
 
         if kind == "electric":
+            e_spec = elec_specs_map.get(link_id) or {}
+            manual_w = max(0.0, float(e_spec.get("manual_w") or 0.0))
+            level_watts = {
+                1: max(0.0, float(e_spec.get("level1_w") or 0.0)),
+                2: max(0.0, float(e_spec.get("level2_w") or 0.0)),
+                3: max(0.0, float(e_spec.get("level3_w") or 0.0)),
+            }
+
+            if not is_heating:
+                results_by_link[link_id] = {
+                    "elec_w": 0.0,
+                    "elec_kw": 0.0,
+                    "thermal_kw": 0.0,
+                    "source": "idle",
+                    "source_label": "Áll",
+                    "is_estimated": False,
+                    "calc_mode": "ha_level" if any(v > 0 for v in level_watts.values()) else "fixed_nominal",
+                    "cop": 1.0,
+                    "active_level": None,
+                }
+                continue
+
+            # 1. Élő fokozat-entitás (vagy termosztát fan_mode) + konfigurált fokozat-W -> automatikusan felülírja a manuális/névleges W-ot
+            if detected_level in (1, 2, 3) and level_watts.get(int(detected_level), 0.0) > 0.0:
+                lvl = int(detected_level)
+                elec_w = round(level_watts[lvl] * qty, 1)
+                elec_kw = round(elec_w / 1000.0, 2)
+                known_electric_w += elec_w
+                src_code = "ha_level_entity" if detected_level_source == "ha_level_entity" else "climate_fan_mode"
+                src_lbl = (
+                    f"HA fokozat ({lvl}.)"
+                    if detected_level_source == "ha_level_entity"
+                    else f"Termosztát fokozat ({lvl}.)"
+                )
+                results_by_link[link_id] = {
+                    "elec_w": elec_w,
+                    "elec_kw": elec_kw,
+                    "thermal_kw": elec_kw,
+                    "source": src_code,
+                    "source_label": src_lbl,
+                    "is_estimated": True,
+                    "calc_mode": "ha_level",
+                    "cop": 1.0,
+                    "active_level": lvl,
+                }
+                continue
+
+            if detected_level == 0 and any(v > 0 for v in level_watts.values()):
+                results_by_link[link_id] = {
+                    "elec_w": 0.0,
+                    "elec_kw": 0.0,
+                    "thermal_kw": 0.0,
+                    "source": "ha_level_entity",
+                    "source_label": "HA fokozat (Ki)",
+                    "is_estimated": False,
+                    "calc_mode": "ha_level",
+                    "cop": 1.0,
+                    "active_level": 0,
+                }
+                continue
+
+            # 2. Tartalék: manuális fix W (ha meg van adva)
+            if manual_w > 0.0:
+                elec_w = round(manual_w * qty, 1)
+                elec_kw = round(elec_w / 1000.0, 2)
+                known_electric_w += elec_w
+                results_by_link[link_id] = {
+                    "elec_w": elec_w,
+                    "elec_kw": elec_kw,
+                    "thermal_kw": elec_kw,
+                    "source": "manual_fixed_w",
+                    "source_label": f"Kézi fix ({int(round(manual_w))} W)",
+                    "is_estimated": True,
+                    "calc_mode": "manual_fixed_w",
+                    "cop": 1.0,
+                    "active_level": detected_level if detected_level in (1, 2, 3) else None,
+                }
+                continue
+
+            # 3. Tartalék: névleges teljesítmény (100%)
+            if nom_kw <= 0.0:
+                results_by_link[link_id] = {
+                    "elec_w": 0.0,
+                    "elec_kw": 0.0,
+                    "thermal_kw": 0.0,
+                    "source": "idle",
+                    "source_label": "Áll",
+                    "is_estimated": False,
+                    "calc_mode": "fixed_nominal",
+                    "cop": 1.0,
+                    "active_level": None,
+                }
+                continue
+
             elec_w = round(nom_kw * 1000.0, 1)
             known_electric_w += elec_w
             results_by_link[link_id] = {
@@ -851,6 +1025,21 @@ def compute_local_generators_power(
                 "is_estimated": True,
                 "calc_mode": "fixed_nominal",
                 "cop": 1.0,
+                "active_level": detected_level if detected_level in (1, 2, 3) else None,
+            }
+            continue
+
+        if not is_heating or nom_kw <= 0.0:
+            results_by_link[link_id] = {
+                "elec_w": 0.0,
+                "elec_kw": 0.0,
+                "thermal_kw": 0.0,
+                "source": "idle",
+                "source_label": "Áll",
+                "is_estimated": False,
+                "calc_mode": unit_mode,
+                "cop": unit_cop,
+                "active_level": None,
             }
             continue
 
@@ -869,6 +1058,7 @@ def compute_local_generators_power(
                 "is_estimated": True,
                 "calc_mode": "fixed_ratio",
                 "cop": unit_cop,
+                "active_level": None,
             }
         else:
             capped_ac_candidates.append({
@@ -913,6 +1103,7 @@ def compute_local_generators_power(
                 "is_estimated": True,
                 "calc_mode": "scop_house_cap",
                 "cop": c["unit_cop"],
+                "active_level": None,
             }
 
     total_elec_w = round(sum(r["elec_w"] for r in results_by_link.values()), 1)

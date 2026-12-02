@@ -21,10 +21,11 @@ window.EntityGroupingModule = (() => {
         { value: "ac_thermostat", label: "❄️ Klíma / Hőszivattyú egység (climate.*)" },
         { value: "electric_heater_thermostat", label: "🔥 Elektromos fűtés termosztát (climate.*)" },
         { value: "electric_heater_switch", label: "⚡ Elektromos fűtés kapcsoló / okosdugalj (switch.*)" },
+        { value: "electric_heater_level", label: "🎚️ Elektromos fűtés fokozat / szint (select.* / number.*)" },
         { value: "radiator_thermostat", label: "🌡️ Radiátor / Zóna termosztát vagy szelep" },
         { value: "boiler_thermostat", label: "🪵 Kazán / Hőtermelő vezérlő termosztát (climate.*)" },
         { value: "window_contact", label: "🪟 Ablak nyitásérzékelő (binary_sensor.*)" },
-        { value: "door_contact", label: "🚪 Ajtó nyitásérzékelő (binary_sensor.*)" },
+        { value: "door_contact", label: "🚪 Ajtó / Garázsajtó nyitásérzékelő (binary_sensor.*)" },
         { value: "device_temp", label: "📟 Eszköz belső hőmérő (csak tájékoztató)" },
         { value: "threshold_thermostat", label: "🎛️ Vezérlő küszöb-termosztát (puffer/retesz)" }
     ];
@@ -147,6 +148,15 @@ window.EntityGroupingModule = (() => {
                 });
             }
         } else if (!["napenergia", "alapadat", "hálózati mérő", "halozati mero"].includes(gLow)) {
+            if ((meta.room_openings || []).length > 0) {
+                optGroups.push({
+                    groupLabel: "Összes nyílászáró (ablakok, ajtók, garázsajtók)",
+                    items: (meta.room_openings || []).map(op => ({
+                        val: `${op.target_type}:${op.target_id}`,
+                        label: `${op.room_name ? op.room_name + " — " : ""}${op.label}`
+                    }))
+                });
+            }
             if ((meta.all_catalog_devices || []).length > 0) {
                 optGroups.push({
                     groupLabel: "Definiált hőleadók / hőtermelők",
@@ -313,7 +323,7 @@ window.EntityGroupingModule = (() => {
         return "";
     }
 
-    function enhanceEntitiesTable() {
+    function enhanceEntitiesTable(forceRefreshTargets = false) {
         if (isEnhancing) return;
         const entitiesView = document.getElementById("view-entities");
         if (!entitiesView) return;
@@ -394,12 +404,13 @@ window.EntityGroupingModule = (() => {
                     });
                 }
 
-                if (!tr.querySelector(".ea-target-td")) {
+                const existingTargetTd = tr.querySelector(".ea-target-td");
+                if (!existingTargetTd) {
                     const targetTd = document.createElement("td");
                     targetTd.className = "ea-target-td";
                     const targetSelect = document.createElement("select");
                     targetSelect.className = "ea-target-select";
-                    targetSelect.style.maxWidth = "250px";
+                    targetSelect.style.maxWidth = "270px";
                     targetTd.appendChild(targetSelect);
 
                     const groupTd = groupInput ? groupInput.closest("td") : null;
@@ -414,6 +425,15 @@ window.EntityGroupingModule = (() => {
                         ? `${saved.target_type}:${saved.target_id}`
                         : "";
                     populateTargetSelect(targetSelect, curGroup, savedTargetVal);
+                } else if (forceRefreshTargets) {
+                    const targetSelect = existingTargetTd.querySelector(".ea-target-select");
+                    if (targetSelect) {
+                        const curGroup = groupInput ? groupInput.value : (saved ? saved.group_name : "");
+                        const curVal = targetSelect.value || ((saved && saved.target_type && saved.target_id)
+                            ? `${saved.target_type}:${saved.target_id}`
+                            : "");
+                        populateTargetSelect(targetSelect, curGroup, curVal);
+                    }
                 }
             });
 
@@ -427,14 +447,14 @@ window.EntityGroupingModule = (() => {
     }
 
     async function loadMetadata() {
-        const res = await fetch("/api/entities/grouping-metadata");
+        const res = await fetch(`/api/entities/grouping-metadata?_t=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
         meta = data;
         savedByEntityId = Object.fromEntries(
             (data.saved_entities || []).map(item => [item.entity_id, item])
         );
-        enhanceEntitiesTable();
+        enhanceEntitiesTable(true);
     }
 
     async function saveAllGrouping() {
@@ -512,7 +532,7 @@ window.EntityGroupingModule = (() => {
                         )
                     );
                     if (hasTableChange) {
-                        enhanceEntitiesTable();
+                        enhanceEntitiesTable(false);
                     }
                 });
                 observer.observe(entitiesView, { childList: true, subtree: true });
@@ -528,5 +548,4 @@ window.EntityGroupingModule = (() => {
     }
 
     return { init, loadMetadata, saveAllGrouping, enhanceEntitiesTable };
-    window.EntityGroupingModule = { init, loadMetadata, saveAllGrouping };
 })();

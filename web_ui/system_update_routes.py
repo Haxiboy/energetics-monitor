@@ -1,0 +1,482 @@
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter, HTTPException, Query
+
+from web_ui.db_migrator import sync_database
+from web_ui.logger import sys_logger
+
+router = APIRouter(prefix="/api/system/update", tags=["SystemUpdate"])
+
+GITHUB_REPO = "karolyia79/energetics-monitor"
+GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO}"
+GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+CHECK_CACHE_TTL_SEC = 15 * 60  # 15 perc
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VERSION_FILE = os.path.join(BASE_DIR, "VERSION")
+DB_PATH = os.path.join(BASE_DIR, "data", "energy_analytics.db")
+BACKUP_DIR = os.path.join(BASE_DIR, "data", "backups")
+SCHEMA_PATH = os.path.join(BASE_DIR, "data", "schema.json")
+REQUIREMENTS_PATH = os.path.join(BASE_DIR, "requirements.txt")
+
+# Gyökér szinten védett mappák / fájlok (frissítéskor soha nem töröljük vagy írjuk felül)
+PROTECTED_TOP_NAMES = {
+    "venv",
+    ".venv",
+    ".git",
+    "__pycache__",
+    ".env",
+    "VERSION",
+}
+
+# A data/ mappán belül védett elemek (adatbázis, mentések, naplók megmaradnak; schema.json frissülhet)
+PROTECTED_DATA_NAMES = {
+    "energy_analytics.db",
+    "energy_analytics.db-wal",
+    "energy_analytics.db-shm",
+    "backups",
+    "system.log",
+}
+
+_cache_lock = threading.Lock()
+_cached_check: Optional[Dict[str, Any]] = None
+_cached_check_ts: float = 0.0
+
+_update_lock = threading.Lock()
+_update_state: Dict[str, Any] = {
+    "state": "idle",  # idle | running | restarting | done | error
+    "target_version": None,
+    "started_at": None,
+    "finished_at": None,
+    "logs": [],
+    "error": None,
+}
+
+
+def _now_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _append_update_log(msg: str) -> None:
+    line = f"[{_now_str()}] {msg}"
+    with _update_lock:
+        _update_state["logs"].append(line)
+        if len(_update_state["logs"]) > 200:
+            _update_state["logs"] = _update_state["logs"][-200:]
+
+
+def _get_update_state_snapshot() -> Dict[str, Any]:
+    with _update_lock:
+        return {
+            "state": _update_state["state"],
+            "target_version": _update_state["target_version"],
+            "started_at": _update_state["started_at"],
+            "finished_at": _update_state["finished_at"],
+            "logs": list(_update_state["logs"]),
+            "error": _update_state["error"],
+        }
+
+
+def get_current_version() -> Tuple[str, bool]:
+    """Kiolvassa a helyi VERSION fájlt (vagy git taget, ha létezik)."""
+    if os.path.exists(VERSION_FILE):
+        try:
+            with open(VERSION_FILE, "r", encoding="utf-8") as f:
+                ver = f.read().strip()
+            if ver:
+                return ver, True
+        except OSError:
+            pass
+
+    if os.path.isdir(os.path.join(BASE_DIR, ".git")):
+        try:
+            proc = subprocess.run(
+                ["git", "describe", "--tags", "--abbrev=0"],
+                cwd=BASE_DIR,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip(), True
+        except Exception:
+            pass
+
+    return "v0.0.0", False
+
+
+def _parse_version_tuple(ver_str: Optional[str]) -> Optional[Tuple[Tuple[int, ...], int, str]]:
+    """
+    Szemantikus verzió összehasonlító kulcs:
+    ((major, minor, patch, ...), is_stable_flag, prerelease_str)
+    A stabil kiadás (is_stable_flag=1) újabbnak számít az azonos számú előzetesnél (0).
+    """
+    if not ver_str:
+        return None
+    s = str(ver_str).strip()
+    if s.lower().startswith("v"):
+        s = s[1:]
+    m = re.match(r"^(\d+(?:\.\d+)*)(?:[-._]?(.*))?$", s)
+    if not m:
+        return None
+    nums = tuple(int(p) for p in m.group(1).split("."))
+    pre = (m.group(2) or "").strip().lower()
+    is_stable = 0 if pre else 1
+    return (nums, is_stable, pre)
+
+
+def is_newer_version(current_ver: str, latest_ver: Optional[str]) -> bool:
+    if not latest_ver:
+        return False
+    cur_clean = str(current_ver or "").strip()
+    lat_clean = str(latest_ver or "").strip()
+    if not lat_clean:
+        return False
+    if cur_clean.lstrip("vV") == lat_clean.lstrip("vV"):
+        return False
+
+    cur_p = _parse_version_tuple(cur_clean)
+    lat_p = _parse_version_tuple(lat_clean)
+    if cur_p is not None and lat_p is not None:
+        max_len = max(len(cur_p[0]), len(lat_p[0]))
+        cur_nums = cur_p[0] + (0,) * (max_len - len(cur_p[0]))
+        lat_nums = lat_p[0] + (0,) * (max_len - len(lat_p[0]))
+        if lat_nums != cur_nums:
+            return lat_nums > cur_nums
+        if lat_p[1] != cur_p[1]:
+            return lat_p[1] > cur_p[1]
+        return lat_p[2] > cur_p[2]
+
+    return cur_clean != lat_clean
+
+
+def _fetch_latest_github_release() -> Dict[str, Any]:
+    req = urllib.request.Request(
+        GITHUB_LATEST_RELEASE_API,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "energetics-monitor-updater/1.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw)
+
+
+def _check_release_internal(force: bool = False) -> Dict[str, Any]:
+    global _cached_check, _cached_check_ts
+
+    cur_ver, has_version_file = get_current_version()
+    now_mono = time.monotonic()
+
+    with _cache_lock:
+        if (
+            not force
+            and _cached_check is not None
+            and (now_mono - _cached_check_ts) < CHECK_CACHE_TTL_SEC
+        ):
+            res = dict(_cached_check)
+            res["current_version"] = cur_ver
+            res["has_version_file"] = has_version_file
+            res["update_available"] = is_newer_version(cur_ver, res.get("latest_version"))
+            res["cached"] = True
+            res["update_state"] = _get_update_state_snapshot()
+            return res
+
+    base_res: Dict[str, Any] = {
+        "repo": GITHUB_REPO,
+        "repo_url": GITHUB_REPO_URL,
+        "current_version": cur_ver,
+        "has_version_file": has_version_file,
+        "latest_version": None,
+        "release_name": None,
+        "release_notes": "",
+        "release_url": f"{GITHUB_REPO_URL}/releases",
+        "published_at": None,
+        "tarball_url": None,
+        "update_available": False,
+        "checked_at": _now_str(),
+        "cached": False,
+        "status": "ok",
+        "message": "",
+    }
+
+    try:
+        rel = _fetch_latest_github_release()
+        tag = str(rel.get("tag_name") or "").strip()
+        rel_name = str(rel.get("name") or tag).strip()
+        rel_body = str(rel.get("body") or "").strip()
+        rel_url = str(rel.get("html_url") or f"{GITHUB_REPO_URL}/releases").strip()
+        published_at = rel.get("published_at")
+        tarball_url = str(rel.get("tarball_url") or "").strip()
+
+        upd_avail = is_newer_version(cur_ver, tag)
+        base_res.update({
+            "latest_version": tag or None,
+            "release_name": rel_name or None,
+            "release_notes": rel_body,
+            "release_url": rel_url,
+            "published_at": published_at,
+            "tarball_url": tarball_url or None,
+            "update_available": upd_avail,
+            "status": "ok",
+            "message": (
+                f"Új verzió érhető el: {tag}"
+                if upd_avail
+                else f"A rendszer naprakész ({cur_ver})."
+            ),
+        })
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            base_res["status"] = "no_release"
+            base_res["message"] = "Még nincs közzétett GitHub Release a repóban."
+        elif e.code in (403, 429):
+            base_res["status"] = "error"
+            base_res["message"] = "GitHub API lekérdezési korlát (próbáld újra később)."
+        else:
+            base_res["status"] = "error"
+            base_res["message"] = f"GitHub API hiba (HTTP {e.code})."
+    except Exception as e:
+        base_res["status"] = "error"
+        base_res["message"] = f"Nem sikerült elérni a GitHub-ot: {e}"
+
+    with _cache_lock:
+        _cached_check = dict(base_res)
+        _cached_check_ts = now_mono
+
+    base_res["update_state"] = _get_update_state_snapshot()
+    return base_res
+
+
+def _file_sha256(path: str) -> str:
+    if not os.path.exists(path):
+        return ""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _create_pre_update_backup() -> str:
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_file = os.path.join(BACKUP_DIR, f"pre_update_{ts}.db")
+    if os.path.exists(DB_PATH):
+        src = sqlite3.connect(DB_PATH)
+        dst = sqlite3.connect(backup_file)
+        with dst:
+            src.backup(dst)
+        dst.close()
+        src.close()
+    return os.path.basename(backup_file)
+
+
+def _safe_extract_tarball(tar_path: str, dest_dir: str) -> str:
+    abs_dest = os.path.abspath(dest_dir)
+    with tarfile.open(tar_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            target_path = os.path.abspath(os.path.join(abs_dest, member.name))
+            if not (target_path == abs_dest or target_path.startswith(abs_dest + os.sep)):
+                raise ValueError(f"Nem biztonságos útvonal az archívumban: {member.name}")
+        tf.extractall(path=abs_dest)
+
+    entries = [
+        os.path.join(abs_dest, name)
+        for name in os.listdir(abs_dest)
+        if os.path.isdir(os.path.join(abs_dest, name))
+    ]
+    if len(entries) == 1:
+        return entries[0]
+    return abs_dest
+
+
+def _should_skip_relpath(rel_path: str) -> bool:
+    norm = rel_path.replace("\\", "/").strip("/")
+    if not norm:
+        return True
+    parts = norm.split("/")
+    if parts[0] in PROTECTED_TOP_NAMES:
+        return True
+    if any(p == "__pycache__" or p.endswith(".pyc") for p in parts):
+        return True
+    if parts[0] == "data":
+        if len(parts) >= 2 and (
+            parts[1] in PROTECTED_DATA_NAMES
+            or parts[1].endswith(".db")
+            or parts[1].endswith(".db-wal")
+            or parts[1].endswith(".db-shm")
+            or parts[1].endswith(".log")
+        ):
+            return True
+    return False
+
+
+def _copy_release_tree(src_root: str, dst_root: str) -> int:
+    copied_files = 0
+    for dirpath, dirnames, filenames in os.walk(src_root):
+        rel_dir = os.path.relpath(dirpath, src_root)
+        if rel_dir == ".":
+            rel_dir = ""
+
+        # Védett alkönyvtárak kihagyása bejáráskor
+        kept_dirs = []
+        for d in dirnames:
+            rel_sub = os.path.join(rel_dir, d) if rel_dir else d
+            if not _should_skip_relpath(rel_sub):
+                kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
+        for fname in filenames:
+            rel_file = os.path.join(rel_dir, fname) if rel_dir else fname
+            if _should_skip_relpath(rel_file):
+                continue
+            src_file = os.path.join(dirpath, fname)
+            dst_file = os.path.join(dst_root, rel_file)
+            os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+            shutil.copy2(src_file, dst_file)
+            copied_files += 1
+    return copied_files
+
+
+def _trigger_graceful_restart() -> None:
+    """
+    A systemd unit fájlban `Restart=always` és `RestartSec=5` van beállítva,
+    így a SIGTERM jelzésre az uvicorn tisztán leáll, a systemd pedig 5 mp múlva újraindítja.
+    """
+    time.sleep(1.5)
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _run_update_worker() -> None:
+    global _cached_check, _cached_check_ts
+    tmp_dir = None
+    try:
+        _append_update_log("🔍 Legfrissebb GitHub Release lekérése...")
+        rel = _fetch_latest_github_release()
+        tag = str(rel.get("tag_name") or "").strip()
+        tarball_url = str(rel.get("tarball_url") or "").strip()
+        if not tag or not tarball_url:
+            raise RuntimeError("A GitHub Release nem tartalmaz letölthető csomagot (tarball_url).")
+
+        with _update_lock:
+            _update_state["target_version"] = tag
+
+        _append_update_log(f"📦 Célverzió: {tag}")
+
+        _append_update_log("💾 Biztonsági adatbázis-mentés készítése...")
+        backup_name = _create_pre_update_backup()
+        _append_update_log(f"✅ Adatbázis elmentve: data/backups/{backup_name}")
+
+        old_req_hash = _file_sha256(REQUIREMENTS_PATH)
+
+        tmp_dir = tempfile.mkdtemp(prefix="em_update_")
+        tar_path = os.path.join(tmp_dir, "release.tar.gz")
+        extract_dir = os.path.join(tmp_dir, "extracted")
+        os.makedirs(extract_dir, exist_ok=True)
+
+        _append_update_log("⬇️ Release csomag letöltése GitHubról...")
+        req = urllib.request.Request(
+            tarball_url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "energetics-monitor-updater/1.0",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp, open(tar_path, "wb") as out_f:
+            shutil.copyfileobj(resp, out_f)
+        size_kb = round(os.path.getsize(tar_path) / 1024.0, 1)
+        _append_update_log(f"✅ Letöltés kész ({size_kb} KB). Kicsomagolás...")
+
+        src_root = _safe_extract_tarball(tar_path, extract_dir)
+        copied = _copy_release_tree(src_root, BASE_DIR)
+        _append_update_log(f"📂 {copied} fájl sikeresen frissítve (adatbázis, mentések és venv megőrizve).")
+
+        with open(VERSION_FILE, "w", encoding="utf-8") as vf:
+            vf.write(tag + "\n")
+        _append_update_log(f"🏷️ VERSION fájl frissítve: {tag}")
+
+        new_req_hash = _file_sha256(REQUIREMENTS_PATH)
+        if new_req_hash and new_req_hash != old_req_hash:
+            _append_update_log("📦 A requirements.txt változott — Python csomagok frissítése...")
+            proc = subprocess.run(
+                [sys.executable, "-m", "pip", "install", "-r", REQUIREMENTS_PATH],
+                cwd=BASE_DIR,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if proc.returncode != 0:
+                _append_update_log(f"⚠️ pip figyelmeztetés: {proc.stderr.strip()[:300]}")
+            else:
+                _append_update_log("✅ Python függőségek naprakészek.")
+
+        _append_update_log("🗄️ Adatbázis-séma szinkronizálása (schema.json)...")
+        sync_database(DB_PATH, SCHEMA_PATH)
+        _append_update_log("✅ Séma szinkronizálva.")
+
+        with _cache_lock:
+            _cached_check = None
+            _cached_check_ts = 0.0
+
+        with _update_lock:
+            _update_state["state"] = "restarting"
+            _update_state["finished_at"] = _now_str()
+        _append_update_log("🔄 Szolgáltatás újraindítása (systemd ~5 mp múlva újraindítja)...")
+
+        threading.Thread(target=_trigger_graceful_restart, daemon=True).start()
+    except Exception as e:
+        sys_logger.error(f"Rendszerfrissítési hiba: {e}", exc_info=True)
+        with _update_lock:
+            _update_state["state"] = "error"
+            _update_state["error"] = str(e)
+            _update_state["finished_at"] = _now_str()
+        _append_update_log(f"❌ Hiba történt: {e}")
+    finally:
+        if tmp_dir and os.path.isdir(tmp_dir):
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@router.get("/check")
+def check_for_updates(force: bool = Query(False)) -> Dict[str, Any]:
+    return _check_release_internal(force=force)
+
+
+@router.get("/status")
+def get_update_status() -> Dict[str, Any]:
+    cur_ver, _ = get_current_version()
+    st = _get_update_state_snapshot()
+    st["current_version"] = cur_ver
+    return st
+
+
+@router.post("/apply")
+def apply_latest_update() -> Dict[str, Any]:
+    with _update_lock:
+        if _update_state["state"] in ("running", "restarting"):
+            raise HTTPException(status_code=409, detail="Már folyamatban van egy frissítés.")
+        _update_state["state"] = "running"
+        _update_state["target_version"] = None
+        _update_state["started_at"] = _now_str()
+        _update_state["finished_at"] = None
+        _update_state["logs"] = []
+        _update_state["error"] = None
+
+    threading.Thread(target=_run_update_worker, daemon=True).start()
+    return {"status": "started", "update_state": _get_update_state_snapshot()}
